@@ -23,6 +23,25 @@ pub trait DeviceBackend {
     /// Backend `Status` on failure.
     fn property(&self, device_path: &str, key: &str, out: &mut [u8])
     -> Result<BackendRead, Status>;
+
+    /// Write property `key` of the device at `device_path`.
+    /// `kind` is a `DEVICE_VALUE_*` discriminant (ABI 1.5): DATA /
+    /// STRING carry bytes in `value`; NUMBER / BOOL carry the
+    /// scalar in `number` (`value` empty). Default: unsupported
+    /// (host-mock and simulator-final backends).
+    /// # Errors
+    /// `UNSUPPORTED` by default; backend `Status` on failure.
+    fn set_property(
+        &self,
+        device_path: &str,
+        key: &str,
+        kind: u32,
+        value: &[u8],
+        number: u64,
+    ) -> Result<(), Status> {
+        let _ = (device_path, key, kind, value, number);
+        Err(Status::UNSUPPORTED)
+    }
 }
 
 /// EFI runtime variable backend (read-only in v1; trampoline is VM-gated).

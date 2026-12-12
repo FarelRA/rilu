@@ -505,6 +505,41 @@ unsafe extern "C" fn device_get_property(
     }
 }
 
+unsafe extern "C" fn device_set_property(
+    token: u32,
+    device_path: StrRef,
+    key: StrRef,
+    kind: u32,
+    value: rilu_abi::SliceRef<u8>,
+    number: u64,
+) -> Status {
+    let path = match str_arg(device_path, 256) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let key = match str_arg(key, 256) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let value_slice =
+        match rilu_murky::validated_slice(value.ptr, value.len, rilu_abi::MAX_DEVICE_VALUE_BYTES) {
+            Ok(v) => v,
+            Err(e) => return e,
+        };
+    match rilu_hack::services::device_set_property(
+        token,
+        &rilu_murky::MurkyDeviceBackend,
+        path,
+        key,
+        kind,
+        value_slice,
+        number,
+    ) {
+        Ok(()) => Status::OK,
+        Err(e) => e,
+    }
+}
+
 unsafe extern "C" fn efi_get_variable(
     token: u32,
     name: StrRef,
@@ -664,9 +699,10 @@ pub static USER_API: rilu_abi::UserApiV1 = rilu_abi::UserApiV1 {
 };
 /// Device sub-table.
 pub static DEVICE_API: rilu_abi::DeviceApiV1 = rilu_abi::DeviceApiV1 {
-    size: 16,
+    size: 24,
     abi: RILU_ABI_VERSION_CONST,
     get_property: Some(device_get_property),
+    set_property: Some(device_set_property),
 };
 /// EFI sub-table.
 pub static EFI_API: rilu_abi::EfiApiV1 = rilu_abi::EfiApiV1 {

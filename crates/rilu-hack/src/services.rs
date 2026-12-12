@@ -67,6 +67,42 @@ pub fn device_property<B: DeviceBackend>(
     map_read(backend.property(path, key, out), out_len)
 }
 
+/// Device property write (`DEVICE_INFO`, ABI 1.5): same capability
+/// and name policy as the read path, plus kind/payload validation
+/// (DATA/STRING carry ≤ `MAX_DEVICE_VALUE_BYTES` in `value`;
+/// NUMBER/BOOL carry the scalar in `number` with empty `value`).
+/// # Errors
+/// Policy/backend `Status` (see module docs).
+pub fn device_set_property<B: DeviceBackend>(
+    token: u32,
+    backend: &B,
+    path: &str,
+    key: &str,
+    kind: u32,
+    value: &[u8],
+    number: u64,
+) -> Result<(), Status> {
+    require_cap(token, rilu_abi::CAP_DEVICE_INFO)?;
+    if !valid_name(path, 256) || !valid_name(key, 256) {
+        return Err(Status::INVALID_ARGUMENT);
+    }
+    let max = usize::try_from(rilu_abi::MAX_DEVICE_VALUE_BYTES).unwrap_or(usize::MAX);
+    match kind {
+        rilu_abi::DEVICE_VALUE_DATA | rilu_abi::DEVICE_VALUE_STRING => {
+            if value.len() > max {
+                return Err(Status::INVALID_ARGUMENT);
+            }
+        }
+        rilu_abi::DEVICE_VALUE_NUMBER | rilu_abi::DEVICE_VALUE_BOOL => {
+            if !value.is_empty() {
+                return Err(Status::INVALID_ARGUMENT);
+            }
+        }
+        _ => return Err(Status::INVALID_ARGUMENT),
+    }
+    backend.set_property(path, key, kind, value, number)
+}
+
 /// EFI variable read (`EFI_RUNTIME`, read-only in v1).
 /// # Errors
 /// Policy/backend `Status` (see module docs).

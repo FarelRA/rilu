@@ -12,7 +12,8 @@ use std::collections::HashMap;
 
 use rilu_abi::{PluginDescriptorV1, Status};
 use rilu_plugin::{
-    Context, HostBackend, KextId, KextInfo, Patch, PatchId, Plugin, PluginMeta, SymbolId,
+    Context, DeviceValue, HostBackend, KextId, KextInfo, Patch, PatchId, Plugin, PluginMeta,
+    SymbolId,
 };
 use rilu_pristine::journal::{Journal, MemoryAccess, PatchKind, RendezvousGuard, TextRendezvous};
 
@@ -645,6 +646,29 @@ impl HostBackend for Sim {
             .get(&(device_path.to_string(), key.to_string()))
             .ok_or(Status::NOT_FOUND)?;
         copy_out(value, out)
+    }
+
+    fn device_set_property(
+        &self,
+        token: u32,
+        device_path: &str,
+        key: &str,
+        value: &DeviceValue<'_>,
+    ) -> Result<(), Status> {
+        self.require(token, rilu_abi::CAP_DEVICE_INFO)?;
+        // Encodings mirror the real backend's read-back shapes:
+        // Data/Str raw bytes, Number/Bool as 8-byte little-endian.
+        let encoded: Vec<u8> = match value {
+            DeviceValue::Data(b) => b.to_vec(),
+            DeviceValue::Str(s) => s.as_bytes().to_vec(),
+            DeviceValue::Number(n) => n.to_le_bytes().to_vec(),
+            DeviceValue::Bool(b) => u64::from(*b).to_le_bytes().to_vec(),
+        };
+        self.state
+            .borrow_mut()
+            .device_props
+            .insert((device_path.to_string(), key.to_string()), encoded);
+        Ok(())
     }
 
     fn efi_variable(&self, token: u32, name: &str, out: &mut [u8]) -> Result<usize, Status> {

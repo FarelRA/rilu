@@ -1419,6 +1419,159 @@ impl rilu_pristine::services::DeviceBackend for MurkyDeviceBackend {
             murky_device_property_inner(device_path, key, out)
         }
     }
+
+    fn set_property(
+        &self,
+        device_path: &str,
+        key: &str,
+        kind: u32,
+        value: &[u8],
+        number: u64,
+    ) -> Result<(), rilu_abi::Status> {
+        #[cfg(feature = "host-mock")]
+        {
+            let _ = (device_path, key, kind, value, number);
+            Err(rilu_abi::Status::UNSUPPORTED)
+        }
+        #[cfg(not(feature = "host-mock"))]
+        {
+            murky_device_set_property_inner(device_path, key, kind, value, number)
+        }
+    }
+}
+
+/// Inner device-property write (ABI 1.5): create the value object
+/// by kind, `setProperty` (measured slot `0x268`, same call shape
+/// as the guest-proven NVRAM write), release our references.
+/// BOOL singletons are deliberately not released after the call
+/// (immortal refcount hygiene — see the read dispatch).
+/// Thread context: registry access may sleep.
+#[cfg(not(feature = "host-mock"))]
+#[allow(clippy::too_many_lines)] // one lookup+create+set sequence; splitting hides lifetimes
+fn murky_device_set_property_inner(
+    device_path: &str,
+    key: &str,
+    kind: u32,
+    value: &[u8],
+    number: u64,
+) -> Result<(), rilu_abi::Status> {
+    use rilu_abi::Status;
+    let (dt_first, path_part): (bool, &str) =
+        if let Some(rest) = device_path.strip_prefix("IODeviceTree:") {
+            (true, rest)
+        } else if let Some(rest) = device_path.strip_prefix("IOService:") {
+            (false, rest)
+        } else {
+            (false, device_path)
+        };
+    let mut cpath = [0u8; 257];
+    let pb = path_part.as_bytes();
+    if pb.len() > 256 || pb.contains(&0) {
+        return Err(Status::INVALID_ARGUMENT);
+    }
+    if let Some(dst) = cpath.get_mut(..pb.len()) {
+        dst.copy_from_slice(pb);
+    }
+    let mut ckey = [0u8; 257];
+    let kb = key.as_bytes();
+    if kb.len() > 256 || kb.contains(&0) {
+        return Err(Status::INVALID_ARGUMENT);
+    }
+    if let Some(dst) = ckey.get_mut(..kb.len()) {
+        dst.copy_from_slice(kb);
+    }
+    // Value object by kind. The STRING backing store lives until
+    // after the setProperty call (declared before the lookup so
+    // drop order keeps it alive on every path).
+    let mut string_bytes: alloc::vec::Vec<u8, KernelAlloc> = alloc::vec::Vec::new_in(KernelAlloc);
+    let mut release_value = true;
+    let obj: *mut c_void = match kind {
+        rilu_abi::DEVICE_VALUE_DATA => {
+            let len_u32 = u32::try_from(value.len()).map_err(|_| Status::INVALID_ARGUMENT)?;
+            // SAFETY: withBytes copies `value` (live for the call).
+            let created =
+                unsafe { cpp::osdata_with_bytes(value.as_ptr().cast::<c_void>(), len_u32) };
+            if created.is_null() {
+                let _ = &string_bytes;
+                return Err(Status::IO);
+            }
+            created
+        }
+        rilu_abi::DEVICE_VALUE_STRING => {
+            if value.contains(&0) {
+                return Err(Status::INVALID_ARGUMENT);
+            }
+            string_bytes
+                .try_reserve_exact(value.len().saturating_add(1))
+                .map_err(|_| Status::NO_MEMORY)?;
+            string_bytes.extend_from_slice(value);
+            string_bytes.push(0);
+            // SAFETY: withCString copies the string; buffer is
+            // NUL-terminated above and outlives the call.
+            let created = unsafe { osstring_with_cstring(string_bytes.as_ptr().cast::<c_char>()) };
+            if created.is_null() {
+                return Err(Status::IO);
+            }
+            created
+        }
+        rilu_abi::DEVICE_VALUE_NUMBER => {
+            // SAFETY: scalar arguments only; returns retained OSNumber or null.
+            let created = unsafe { osnumber_with_number(number, 64) };
+            if created.is_null() {
+                return Err(Status::IO);
+            }
+            created
+        }
+        rilu_abi::DEVICE_VALUE_BOOL => {
+            // SAFETY: scalar argument only; kOSBoolean singleton.
+            let created = unsafe { osboolean_with_boolean(number != 0) };
+            if created.is_null() {
+                return Err(Status::IO);
+            }
+            release_value = false;
+            created
+        }
+        _ => return Err(Status::INVALID_ARGUMENT),
+    };
+    // SAFETY: plane globals are live pointer variables; read them
+    // for the lookup calls below.
+    let (svc_plane, dt_plane) = unsafe {
+        (
+            core::ptr::read(core::ptr::addr_of!(gIOServicePlane)),
+            core::ptr::read(core::ptr::addr_of!(gIODTPlane)),
+        )
+    };
+    let (first, second) = if dt_first {
+        (dt_plane, svc_plane)
+    } else {
+        (svc_plane, dt_plane)
+    };
+    let mut entry = murky_plane_lookup(&cpath, first);
+    if entry.is_null() {
+        entry = murky_plane_lookup(&cpath, second);
+    }
+    if entry.is_null() {
+        if release_value {
+            murky_release(obj);
+        }
+        return Err(Status::NOT_FOUND);
+    }
+    let set_prop: unsafe extern "C" fn(*mut c_void, *const i8, *mut c_void) -> bool =
+        // SAFETY: slot 0x268 measured as setProperty(const char*, OSObject*).
+        unsafe {
+            core::mem::transmute::<
+                u64,
+                unsafe extern "C" fn(*mut c_void, *const i8, *mut c_void) -> bool,
+            >(vcall_at(entry, SLOT_SET_PROPERTY))
+        };
+    // SAFETY: entry retained from fromPath; ckey NUL-terminated stack
+    // storage; obj is a live retained value object for the call.
+    let ok = unsafe { set_prop(entry, ckey.as_ptr().cast::<i8>(), obj) };
+    murky_release(entry);
+    if release_value {
+        murky_release(obj);
+    }
+    if ok { Ok(()) } else { Err(Status::IO) }
 }
 
 /// Inner device-property sequence with plane/entry/prop lifetimes managed here.
