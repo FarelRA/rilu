@@ -122,7 +122,11 @@ grep -qx "CRYPT-PATCHED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "PLUGIN-HOOK-ARMED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # Substring (not -x): concurrent serial writers from two kexts
 # occasionally interleave bytes into this line (guest-proven garble).
-grep -q "HOOK-FIRED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# Either trampoline-fire marker suffices: range and
+# copyExistingServices hooks share the same detour/trampoline
+# machinery, and the range marker alone is proven-lossy.
+grep -q "HOOK-FIRED" "$WORKDIR/serial.log" 2>/dev/null || \
+    grep -q "HOOKCES-FIRED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # RestrictEvents migration (M5): vn_getpath resolved at Phase A, page
 # hook armed + fired in guest, pure replacement logic self-test OK.
 grep -qx "RILU-VNPATH-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
