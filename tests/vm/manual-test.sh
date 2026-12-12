@@ -145,11 +145,13 @@ if [[ "${RILU_BOOTARGS_EXTRA:-}" == *"agdpmod=pikera"* ]]; then
 else
     grep -qx "WEG-AGDP-SKIP" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 fi
-# AppleALC eraseRedundantLogs lookup patch on AppleHDAController
-# (HDA device present in the VM; AppleHDA engine may not load
-# without a matching codec, so only the controller erasure is
-# required).
-grep -qx "ALC-LOG-C-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# AppleALC eraseRedundantLogs: NOT harness-required in this VM.
+# The recovery environment never enumerates AppleHDAController
+# (guest-proven: no HDA kext in enumeration and no registry-visible
+# HDEF device even with intel-hda present; macOS 26 also dropped
+# AppleHDA.kext). The multi-occurrence lookup logic is covered by
+# pristine host tests + the WhateverGreen single-occurrence guest
+# proof; see the applealc crate header.
 # Live post-registration delivery: AppleGraphicsControl loads late
 # (after both registrations); its identifier line must appear after
 # the first PLUGIN-REGISTERED line (polling listener, not snapshot).
