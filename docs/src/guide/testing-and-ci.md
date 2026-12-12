@@ -516,6 +516,11 @@ but they do block tool releases.
   runtime + timestamp) → notarytool submit → stapler staple/validate, all
   after the unsigned double-build reproducibility assert. Without the secrets
   the job skips cleanly and the release stays explicitly unsigned.
+  Maintainer decision (2026-12-13): signing is waived for now — the
+  golden Lilu 1.7.2 binary carries no `LC_CODE_SIGNATURE` (verified
+  on the release artifact), and the OpenCore + SIP-disabled loading
+  path Rilu targets needs no signature. Drafts are labeled
+  `(unsigned)`; revisit only for stock-macOS distribution.
 - That the self-hosted rig is available. It is a single point of failure; the plan includes
   a local QEMU fallback and a `macos-15-intel` runner for structural builds.
 

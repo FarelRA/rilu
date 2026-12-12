@@ -270,7 +270,14 @@ A release candidate that is reproducible, audited, documented, and green on the 
 - [x] Signing/notarization job (secret-gated in `release.yml`: import
       Developer ID cert → codesign → notarytool → staple, after the
       unsigned double-build assert; skips cleanly without the five
-      secrets named in testing-and-ci §12; credentials pending).
+      secrets named in testing-and-ci §12). **Waived for now
+      (2026-12-13, maintainer decision):** the golden Lilu 1.7.2
+      release binary carries no `LC_CODE_SIGNATURE` in either
+      architecture — acidanthera ships unsigned because the OpenCore
+      + SIP-disabled Hackintosh loading path needs no signature.
+      Rilu matches that model; drafts are explicitly labeled
+      unsigned. Revisit only if stock-macOS (SIP-enabled)
+      distribution becomes a goal.
 - [x] Release workflow, changelog, migration guide, docs book.
 - [x] Security review of every capability and the unload policy.
 - [x] VM matrix 12/13/14/15/26. (Guest-proven per leg: full serial-marker
