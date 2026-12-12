@@ -379,6 +379,32 @@ const OSBOOL_CANDIDATES: [(&str, &str); 5] = [
     ("/AppleACPIPlatformExpert", "IOConsoleLocked"),
 ];
 
+/// DIAG: HDEF device presence latch.
+#[cfg(not(feature = "host-mock"))]
+static HDEF_SEEN: AtomicBool = AtomicBool::new(false);
+
+/// DIAG: probe HDEF PCI device presence (device-id property).
+#[cfg(not(feature = "host-mock"))]
+fn hdef_probe_poll() {
+    if HDEF_SEEN.load(Ordering::Acquire) {
+        return;
+    }
+    let backend = rilu_murky::MurkyDeviceBackend;
+    let mut buf = [0u8; 16];
+    for path in [
+        "IOService:/AppleACPIPlatformExpert/PCI0/HDEF@1f,3",
+        "IOService:/AppleACPIPlatformExpert/PCI0/HDEF",
+        "/AppleACPIPlatformExpert/PCI0/HDEF@1f,3",
+        "IODeviceTree:/AppleACPIPlatformExpert/PCI0/HDEF@1f,3",
+    ] {
+        if backend.property(path, "device-id", &mut buf).is_ok() {
+            HDEF_SEEN.store(true, Ordering::Release);
+            rilu_murky::serial_write(b"RILU-HDEF-SEEN\n");
+            return;
+        }
+    }
+}
+
 /// One `OSBoolean` probe attempt (no-op once found or host-mock):
 /// late PCI/platform state lands after Phase B, so the kext poll
 /// loop re-probes until a candidate resolves (`Written` or `TooSmall`
@@ -431,6 +457,8 @@ fn start_kext_polling() {
 pub fn poll_kexts() {
     #[cfg(not(feature = "host-mock"))]
     osbool_probe_poll();
+    #[cfg(not(feature = "host-mock"))]
+    hdef_probe_poll();
     if rilu_murky::kmod_list_head_addr() == 0 {
         return; // no list to poll (host-mock / pre-Phase-A)
     }
