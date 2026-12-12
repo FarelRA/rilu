@@ -442,15 +442,10 @@ called. Real Lilu's plist has `CFBundleExecutable` + an `IOResources` personalit
 
 The plugin's `build.rs` calls `rilu-build`; do not hand-edit the generated file.
 
-Signing:
-
-```bash
-codesign --force --sign - --timestamp=none Example.kext
-codesign --verify --strict --verbose=4 Example.kext
-```
-
-Release signing uses the same Developer ID policy as Rilu. Unsigned development builds are
-fine for the VM rig; releases should be signed and checksummed.
+Rilu ships unsigned by design (maintainer waiver, 2026-12-13): the
+OpenCore loading path needs no signature, matching Lilu, whose golden
+release binary carries no code signature. Local `kmutil load` smoke tests
+on a SIP-enabled machine are out of scope for this handbook.
 
 ---
 
@@ -547,7 +542,7 @@ issue tracker rather than bypassing the SDK.
 | `MISMATCH` | expected bytes differ (wrong build or prior patch) | Read the bytes; add a version/UUID gate |
 | `BUSY` on unload | live patch or callback reentrancy | Revert patches in `on_stop`; do not call `unregister` from a callback |
 | Panic on load | malformed descriptor or `unsafe` in a dependency | Run `cargo xtask plugin audit`; check the ABI snapshot |
-| Kext not loaded | missing `dev.rilu.Rilu` dependency, bad signature, wrong arch | Check `kmutil showloaded`, `codesign`, `file` |
+| Kext not loaded | missing `dev.rilu.Rilu` dependency or wrong arch | Check `kmutil showloaded`, `file` |
 | Works on one Mac, not another | different kext UUID/kernel build | Use UUID/version gates; never patch by path alone |
 
 ---

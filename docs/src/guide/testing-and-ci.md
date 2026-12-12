@@ -203,7 +203,7 @@ Input: a `.kext/Contents/MacOS/<name>` file or a raw Mach-O.
     sample of functions with stack frames use the canary. (LLVM's `strong` strategy does
     not protect every function; the audit checks the mechanism, not a 100% ratio.)
 11. Strip test: `strip -S -x` a copy, re-run checks 5–7.
-12. Sign test: `codesign --verify --strict` (if signed).
+12. Unsigned by design: no signature is required or produced (see §12).
 
 ### 7.2 Golden fixtures
 
@@ -478,10 +478,10 @@ but they do block tool releases.
 - `LC_UUID` = first 16 bytes of `SHA-256("rilu" || version || git_commit || target)`.
   This is deterministic and unique enough for kext identity.
 - `strip -S -x` is deterministic for the same input and toolchain.
-- CI builds twice and compares the **unsigned, pre-sign** stripped kext and the zip
-  contents. `codesign` embeds timestamps/identities and is not byte-reproducible across
-  machines, so the double-build gate runs before signing; the signed artifact is verified
-  with `codesign --verify` and attested, not bit-compared.
+- CI builds twice and compares the stripped kext and the zip contents
+  byte-for-byte. Rilu ships unsigned by design (maintainer waiver,
+  2026-12-13 — see §12), so the compared artifact is the final artifact;
+  attestation covers provenance on top of the bit comparison.
 - The SBOM is generated from `Cargo.lock` and the build metadata.
 
 ---
@@ -508,14 +508,13 @@ but they do block tool releases.
 - That the kext is free of logic bugs. Only VM scenarios and review can.
 - That a plugin's patch is semantically correct for every macOS build. UUID/version gates
   and user reports help; they do not prove it.
-- That signing/notarization will succeed without the right Apple account. The
-  release workflow implements the signing job gated on five repository secrets
-  (`MACOS_CERT_P12` base64 Developer ID .p12, `MACOS_CERT_PASSWORD`,
-  `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`,
-  `APP_STORE_CONNECT_API_KEY` base64 .p8): import cert → codesign (hardened
-  runtime + timestamp) → notarytool submit → stapler staple/validate, all
-  after the unsigned double-build reproducibility assert. Without the secrets
-  the job skips cleanly and the release stays explicitly unsigned.
+- That an unsigned kext should load on stock macOS. It will not (AMFI
+  requires a Developer ID signature with SIP enabled); Rilu targets the
+  OpenCore injection path with SIP disabled, matching Lilu (whose golden
+  1.7.2 release binary carries no `LC_CODE_SIGNATURE` — verified). Signing
+  was waived by maintainer decision 2026-12-13 (see roadmap M4); there is
+  deliberately no signing code in CI or xtask. Revisit only for
+  stock-macOS distribution.
 - That the self-hosted rig is available. It is a single point of failure; the plan includes
   a local QEMU fallback and a `macos-15-intel` runner for structural builds.
 

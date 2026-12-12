@@ -42,7 +42,7 @@ runner, with the ABI skeleton frozen.
 - [x] `xtask build-kext`, `audit-kext`, `package`, `abi-check`, `new-plugin`, `fuzz-smoke`.
 - [x] `macos-26-intel` GitHub workflow that builds the spike, links with `ld64`, audits,
       and uploads.
-- [x] Linker spike: settle the exact `ld64 -kext` flags, `LC_UUID`, `strip`, `codesign`.
+- [x] Linker spike: settle the exact `ld64 -kext` flags, `LC_UUID`, and `strip`.
 - [x] Golden fixtures: real Lilu 1.7.2 x86_64 slice (pass), LLD preview (fail).
 - [x] Feasibility-spike checks converted into reproducible CI checks.
 
@@ -52,8 +52,8 @@ runner, with the ABI skeleton frozen.
   `__PAGEZERO`, `_kmod_info` defined, `nextrel > 0`, imports allowlisted.
 - The C oracle and Rust const asserts agree.
 - The audit rejects the LLD preview with the expected errors.
-- The unsigned pre-sign build is reproducible twice (bit-compared before `codesign`;
-  signing itself is verified, not bit-compared — see `docs/src/guide/testing-and-ci.md` §10).
+- The unsigned build is reproducible twice (bit-compared — see
+  `docs/src/guide/testing-and-ci.md` §10).
 
 ### Risks retired
 
@@ -267,10 +267,13 @@ A release candidate that is reproducible, audited, documented, and green on the 
 - [x] Fault injection coverage: alloc/symbol/patch/kext (+ user-patch `UNSUPPORTED` paths).
 - [x] Performance budgets and benchmarks.
 - [x] Reproducibility double-build, SBOM, attestations.
-- [x] Signing/notarization job (secret-gated in `release.yml`: import
-      Developer ID cert → codesign → notarytool → staple, after the
-      unsigned double-build assert; skips cleanly without the five
-      secrets named in testing-and-ci §12; credentials pending).
+- [x] Signing waived by design (2026-12-13, maintainer decision;
+      no signing code anywhere): the golden Lilu 1.7.2 release
+      binary carries no `LC_CODE_SIGNATURE` in either architecture —
+      acidanthera ships unsigned because the OpenCore + SIP-disabled
+      Hackintosh loading path needs no signature. Rilu matches that
+      model; drafts are explicitly labeled `(unsigned)`. Revisit
+      only if stock-macOS (SIP-enabled) distribution becomes a goal.
 - [x] Release workflow, changelog, migration guide, docs book.
 - [x] Security review of every capability and the unload policy.
 - [x] VM matrix 12/13/14/15/26. (Guest-proven per leg: full serial-marker
