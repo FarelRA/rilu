@@ -330,7 +330,12 @@ Real plugins, typed hooks, and a stable ABI line.
       Graphics subset (2026-12-12): WhateverGreen `agdpmod` lookup
       patches (`examples/rilu-plugin-whatevergreen`, ABI 1.4 lookup
       primitive; guest `WEG-AGDP-PATCHED` under `agdpmod=pikera`,
-      `WEG-AGDP-SKIP` otherwise). Audio subset (2026-12-13):
+      `WEG-AGDP-SKIP` otherwise). Device-write mechanism
+      (2026-12-13): ABI 1.5 `set_property` (Data/Str/Number/Bool)
+      guest-proven by framebuffer injection round-trip
+      (`WEG-FB-VERIFIED` on the PCI0 entry); AppleALC `layout-id`
+      attempt reaches entry-resolution but the VM's HDEF entry
+      refuses writes (`ALC-LAYOUT-FAIL`, documented in crate). Audio subset (2026-12-13):
       AppleALC `eraseRedundantLogs` lookup patches
       (`examples/rilu-plugin-applealc`, count-parameterized lookup;
       multi-occurrence scan host-tested, live erasure not provable
