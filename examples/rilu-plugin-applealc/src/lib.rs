@@ -138,8 +138,10 @@ impl Plugin for AppleALC {
                 }
                 Err(Status::NOT_FOUND) => {}
                 Err(_) => {
+                    // Entry exists somewhere but refuses the write
+                    // (guest-proven shape, cf. /options NVRAM): keep
+                    // trying other plane spellings before FAIL.
                     outcome = "ALC-LAYOUT-FAIL";
-                    break;
                 }
             }
         }
