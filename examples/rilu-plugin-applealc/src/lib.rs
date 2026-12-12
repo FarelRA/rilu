@@ -23,9 +23,11 @@
 //!   ported (M3b user-patcher territory).
 //! - Live erasure is not guest-proven in the QEMU recovery VM:
 //!   `AppleHDAController` never enumerates there (guest-proven:
-//!   no HDA-family kext in the poll enumeration and no
-//!   registry-visible HDEF device even with an `intel-hda`
-//!   device attached; macOS 26 also dropped `AppleHDA.kext`).
+//!   no HDA-family kext in the poll enumeration even with an
+//!   `intel-hda` device attached; the HDEF entry itself resolves
+//!   in the registry but refuses `setProperty` writes in this VM
+//!   — `ALC-LAYOUT-FAIL` on every plane spelling; macOS 26 also
+//!   dropped `AppleHDA.kext`).
 //!   The multi-occurrence scan is host-tested (pristine
 //!   `find_all_subslice`) and the single-occurrence lookup path
 //!   is guest-proven by `WhateverGreen`; treat live erasure as
