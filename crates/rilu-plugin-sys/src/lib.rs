@@ -35,6 +35,7 @@ pub use rilu_abi::{
 use rilu_plugin::{
     Context, DeviceValue, HostBackend, KextId, Patch, PatchId, Plugin, PluginMeta, SymbolId,
 };
+use rilu_pristine::journal::MemoryAccess;
 
 /// Global allocator instantiated by the generated glue crate.
 #[derive(Debug, Clone, Copy)]
@@ -394,6 +395,230 @@ extern "C" fn shim_copy_existing_services(
     cb(user_arg, &orig_fn, service, dict, options, max_count)
 }
 
+/// Saved console framebuffer copy (`-gfxrst` Phase 1): captured
+/// once by the initFB shim, never freed (boot-lifetime buffer,
+/// matching `WhateverGreen`'s consoleBuffer lifetime).
+static GFXRST_SAVED: GfxrstSaved = GfxrstSaved(core::cell::UnsafeCell::new(None));
+
+/// `Sync` wrapper for `GFXRST_SAVED` (single-writer via capture latch).
+struct GfxrstSaved(core::cell::UnsafeCell<Option<alloc::vec::Vec<u8, rilu_murky::KernelAlloc>>>);
+
+// SAFETY: writes happen only under the GFXRST_CAPTURED latch swap;
+// readers (future copy-back phase) must latch-check first.
+unsafe impl Sync for GfxrstSaved {}
+
+/// Capture latch: exactly one shim entry performs the snapshot.
+static GFXRST_CAPTURED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// `-gfxrst` copy mode value (boot-arg `gfxrst=2`).
+const GFXRST_MODE_COPY: u32 = 2;
+/// Maximum console snapshot bytes retained (rowbytes*height cap).
+const GFXRST_MAX_CAPTURE: usize = 16 * 1024 * 1024;
+
+/// Snapshot the boot console framebuffer on first initFB entry
+/// when the packed arg mode is COPY. Uses host services via a
+/// token-carrying `SysBackend` (symbol resolve + bounded read),
+/// then `KernelMemory` for the framebuffer bytes themselves.
+/// Failures are silent (initFB proceeds unmodified) except the
+/// once-only `WEG-GFXRST-CAPTURED` serial marker on success.
+fn gfxrst_capture(packed_arg: usize) {
+    let mode = u32::try_from(packed_arg >> 32).unwrap_or(0);
+    if mode != GFXRST_MODE_COPY {
+        return;
+    }
+    if GFXRST_CAPTURED.swap(true, core::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let token = u32::try_from(packed_arg & 0xFFFF_FFFF).unwrap_or(0);
+    let Some(host) = host_api() else { return };
+    let backend = SysBackend {
+        host: Some(host),
+        token,
+    };
+    let Ok(sym) = backend.symbol(token, &["_vinfo"]) else {
+        return;
+    };
+    let mut vinfo = [0u8; 24];
+    if backend.read(token, sym, 0, &mut vinfo).is_err() {
+        return;
+    }
+    let height = u32::from_le_bytes(
+        vinfo
+            .get(0..4)
+            .unwrap_or(&[0; 4])
+            .try_into()
+            .unwrap_or([0; 4]),
+    );
+    let rowbytes = u32::from_le_bytes(
+        vinfo
+            .get(12..16)
+            .unwrap_or(&[0; 4])
+            .try_into()
+            .unwrap_or([0; 4]),
+    );
+    let baseaddr = u64::from_le_bytes(
+        vinfo
+            .get(16..24)
+            .unwrap_or(&[0; 8])
+            .try_into()
+            .unwrap_or([0; 8]),
+    );
+    let total = usize::try_from(u64::from(rowbytes).saturating_mul(u64::from(height)))
+        .unwrap_or(usize::MAX);
+    if baseaddr == 0 || total == 0 || total > GFXRST_MAX_CAPTURE {
+        return;
+    }
+    let mut copy: alloc::vec::Vec<u8, rilu_murky::KernelAlloc> =
+        alloc::vec::Vec::new_in(rilu_murky::KernelAlloc);
+    if copy.try_reserve_exact(total).is_err() {
+        return;
+    }
+    copy.resize(total, 0);
+    if rilu_murky::KernelMemory
+        .read_bytes(baseaddr, &mut copy)
+        .is_err()
+    {
+        return;
+    }
+    // SAFETY: single-writer under the capture latch swap above;
+    // no concurrent readers exist yet (copy-back is a later phase).
+    unsafe {
+        *GFXRST_SAVED.0.get() = Some(copy);
+    }
+    rilu_murky::serial_write(b"WEG-GFXRST-CAPTURED\n");
+}
+
+/// Copied marker latch (once per boot).
+static GFXRST_COPIED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// `IOFramebuffer::fVramMap` member offset, measured from the
+/// Tahoe `IOGraphicsFamily` binary (2026-12-13): initFB stores the
+/// created map at `[this+0x158]` after the factory call, matching
+/// the header member order (`fFrameBuffer`@0x140, `fTotalWidth`,
+/// `rowBytes`, `bytesPerPixel`, then `fVramMap`).
+const FB_VRAM_MAP_OFF: u64 = 0x158;
+/// `IOMemoryMap` virtual-address method slot disp, measured at
+/// the initFB call site (`call [rax+0x118]` on the map object).
+const IOMEMMAP_GET_VIRTUAL_ADDRESS_OFF: u64 = 0x118;
+
+/// Read one qword of kernel memory (shim-local helper).
+fn shim_read_qword(addr: u64) -> Option<u64> {
+    let mut buf = [0u8; 8];
+    rilu_murky::KernelMemory.read_bytes(addr, &mut buf).ok()?;
+    Some(u64::from_le_bytes(buf))
+}
+
+/// `-gfxrst` phase 2 copy-back (after orig initFB): write the
+/// captured console contents (COPY) or zeros (ZEROFILL) into the
+/// framebuffer's VRAM mapping. All failures are silent (initFB
+/// already succeeded; the copy is best-effort polish, as in
+/// `WhateverGreen` when the mode does not match).
+fn gfxrst_copy_back(this: usize, packed_arg: usize) {
+    let mode = u32::try_from(packed_arg >> 32).unwrap_or(0);
+    if mode != GFXRST_MODE_COPY && mode != 3 {
+        return;
+    }
+    let Some(map_addr) = u64::try_from(this)
+        .unwrap_or(0)
+        .checked_add(FB_VRAM_MAP_OFF)
+    else {
+        return;
+    };
+    let Some(map) = shim_read_qword(map_addr) else {
+        return;
+    };
+    if map == 0 {
+        return;
+    }
+    let Some(vtable) = shim_read_qword(map) else {
+        return;
+    };
+    let Some(slot_addr) = vtable.checked_add(IOMEMMAP_GET_VIRTUAL_ADDRESS_OFF) else {
+        return;
+    };
+    let Some(get_virt_addr) = shim_read_qword(slot_addr) else {
+        return;
+    };
+    if get_virt_addr == 0 {
+        return;
+    }
+    // SAFETY: slot measured at the initFB call site as the map's
+    // virtual-address accessor; map/vtable are live IOKit objects
+    // owned by the framebuffer that just initialized.
+    let get_virt: unsafe extern "C" fn(usize) -> usize =
+        unsafe { core::mem::transmute::<u64, unsafe extern "C" fn(usize) -> usize>(get_virt_addr) };
+    // SAFETY: per slot contract above.
+    let dst = unsafe { get_virt(usize::try_from(map).unwrap_or(0)) };
+    if dst == 0 {
+        return;
+    }
+    let Ok(dst_addr) = u64::try_from(dst) else {
+        return;
+    };
+    if mode == GFXRST_MODE_COPY {
+        // SAFETY: single-writer capture latch; no concurrent
+        // readers (copy-back phase is the first reader).
+        let saved = unsafe { &*GFXRST_SAVED.0.get() };
+        let Some(bytes) = saved.as_ref() else {
+            return;
+        };
+        if rilu_murky::KernelMemory
+            .write_bytes(dst_addr, bytes)
+            .is_ok()
+            && !GFXRST_COPIED.swap(true, core::sync::atomic::Ordering::AcqRel)
+        {
+            rilu_murky::serial_write(b"WEG-GFXRST-COPIED\n");
+        }
+    } else {
+        // ZEROFILL: geometry from _vinfo (same resolve as capture).
+        let token = u32::try_from(packed_arg & 0xFFFF_FFFF).unwrap_or(0);
+        let Some(host) = host_api() else { return };
+        let backend = SysBackend {
+            host: Some(host),
+            token,
+        };
+        let Ok(sym) = backend.symbol(token, &["_vinfo"]) else {
+            return;
+        };
+        let mut vinfo = [0u8; 24];
+        if backend.read(token, sym, 0, &mut vinfo).is_err() {
+            return;
+        }
+        let height = u32::from_le_bytes(
+            vinfo
+                .get(0..4)
+                .unwrap_or(&[0; 4])
+                .try_into()
+                .unwrap_or([0; 4]),
+        );
+        let rowbytes = u32::from_le_bytes(
+            vinfo
+                .get(12..16)
+                .unwrap_or(&[0; 4])
+                .try_into()
+                .unwrap_or([0; 4]),
+        );
+        let total = usize::try_from(u64::from(rowbytes).saturating_mul(u64::from(height)))
+            .unwrap_or(usize::MAX);
+        if total == 0 || total > GFXRST_MAX_CAPTURE {
+            return;
+        }
+        let zeros = alloc::vec::Vec::<u8, rilu_murky::KernelAlloc>::new_in(rilu_murky::KernelAlloc);
+        let mut zeros = zeros;
+        if zeros.try_reserve_exact(total).is_err() {
+            return;
+        }
+        zeros.resize(total, 0);
+        if rilu_murky::KernelMemory
+            .write_bytes(dst_addr, &zeros)
+            .is_ok()
+            && !GFXRST_COPIED.swap(true, core::sync::atomic::Ordering::AcqRel)
+        {
+            rilu_murky::serial_write(b"WEG-GFXRST-COPIED\n");
+        }
+    }
+}
+
 /// Detour shim for `IOFramebuffer::initFB` (kext hook id 0):
 /// forwards to the registered author callback with a safe
 /// call-original closure. Logs `HOOKFBINIT-FIRED` once per slot.
@@ -411,6 +636,7 @@ extern "C" fn shim_ioframebuffer_initfb(orig: usize, slot: usize, this: usize) -
     {
         rilu_murky::serial_write(b"HOOKFBINIT-FIRED\n");
     }
+    gfxrst_capture(user_arg);
     let orig_fn = move || -> i32 {
         // SAFETY: per trampoline contract above.
         unsafe { orig_target(this) }
@@ -421,7 +647,9 @@ extern "C" fn shim_ioframebuffer_initfb(orig: usize, slot: usize, this: usize) -
         unsafe {
             core::mem::transmute::<usize, rilu_plugin::IoFramebufferInitFbCallback>(cb_addr)
         };
-    cb(user_arg, &orig_fn, this)
+    let result = cb(user_arg, &orig_fn, this);
+    gfxrst_copy_back(this, user_arg);
+    result
 }
 
 /// First-fire flag for the page shim (serial marker once per boot).

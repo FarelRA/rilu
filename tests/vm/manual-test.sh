@@ -156,6 +156,7 @@ grep -qx "WEG-FB-VERIFIED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # required only under gfxrst=2, skip marker otherwise.
 if [[ "${RILU_BOOTARGS_EXTRA:-}" == *"gfxrst=2"* ]]; then
     grep -qx "WEG-GFXRST-CAPTURED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+    grep -qx "WEG-GFXRST-COPIED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 else
     grep -qx "WEG-GFXRST-SKIP" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 fi
