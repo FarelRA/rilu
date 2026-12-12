@@ -1,0 +1,28 @@
+[package]
+name = "rilu-plugin-applealc-kext"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Generated glue crate for rilu-plugin-applealc (staticlib; never edit)"
+
+# Detached workspace: built standalone by `cargo xtask plugin build`.
+[workspace]
+
+[lib]
+crate-type = ["staticlib"]
+path = "src/lib.rs"
+
+[dependencies]
+rilu-plugin-applealc = { path = "../rilu-plugin-applealc" }
+rilu-plugin-sys = { path = "../../crates/rilu-plugin-sys" }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = 0
+strip = "none"
+overflow-checks = true

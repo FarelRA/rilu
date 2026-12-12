@@ -810,6 +810,7 @@ impl HostBackend for SysBackend {
         kext: KextId,
         find: &[u8],
         repl: &[u8],
+        count: u32,
     ) -> Result<(), Status> {
         let host = self.host_or_unsupported()?;
         let table = host.patches;
@@ -830,7 +831,7 @@ impl HostBackend for SysBackend {
             len: u64::try_from(repl.len()).unwrap_or(u64::MAX),
         };
         // SAFETY: lookup signature per ABI 1.4; slices live for the call.
-        let st = unsafe { lookup(token, kext.0, find_ref, repl_ref) };
+        let st = unsafe { lookup(token, kext.0, find_ref, repl_ref, count) };
         if st.is_error() { Err(st) } else { Ok(()) }
     }
 

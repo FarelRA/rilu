@@ -128,7 +128,7 @@ impl Plugin for WhateverGreen {
         // pikera (independent flags; both may apply).
         if self.vit9696() && !self.vit_done() {
             self.mode |= 8;
-            match ctx.lookup_patch_kext(kext.id(), VIT_FIND, VIT_REPL) {
+            match ctx.lookup_patch_kext(kext.id(), VIT_FIND, VIT_REPL, 1) {
                 Ok(()) => ctx.log_info("WEG-AGDP-VIT-PATCHED"),
                 Err(Status::NOT_FOUND) => ctx.log_info("WEG-AGDP-VIT-NOTFOUND"),
                 Err(_) => ctx.log_info("WEG-AGDP-VIT-FAIL"),
@@ -136,7 +136,7 @@ impl Plugin for WhateverGreen {
         }
         if self.pikera() && !self.pikera_done() {
             self.mode |= 4;
-            match ctx.lookup_patch_kext(kext.id(), PIKERA_FIND, PIKERA_REPL) {
+            match ctx.lookup_patch_kext(kext.id(), PIKERA_FIND, PIKERA_REPL, 1) {
                 Ok(()) => ctx.log_info("WEG-AGDP-PATCHED"),
                 Err(Status::NOT_FOUND) => ctx.log_info("WEG-AGDP-NOTFOUND"),
                 Err(_) => ctx.log_info("WEG-AGDP-FAIL"),

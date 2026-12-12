@@ -201,6 +201,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rilu-plugin-applealc"
+version = "0.1.0"
+dependencies = [
+ "rilu-build",
+ "rilu-plugin",
+]
+
+[[package]]
 name = "rilu-plugin-cryptexfixup"
 version = "0.1.0"
 dependencies = [
