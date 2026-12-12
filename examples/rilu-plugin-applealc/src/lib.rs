@@ -68,7 +68,7 @@ pub struct AppleALC {
 #[rilu_plugin(
     id = "dev.rilu.plugin.applealc",
     name = "AppleALC",
-    capabilities = "kext_patch",
+    capabilities = "kext_patch, device_info",
     deps = [
         ("com.apple.driver.AppleHDAController", "", ""),
         ("com.apple.driver.AppleHDA", "", ""),
@@ -115,6 +115,35 @@ impl Plugin for AppleALC {
             Err(Status::NOT_FOUND) => ctx.log_info(nf_marker),
             Err(_) => ctx.log_info(fail_marker),
         }
+        Ok(())
+    }
+
+    fn on_user_ready(&mut self, ctx: &mut Context<'_>) -> Result<()> {
+        // layout-id injection attempt (ALC's core mechanism shape):
+        // write `layout-id` OSNumber on the HDEF controller entry.
+        // The recovery VM exposes no registry-visible HDEF device
+        // (guest-proven limitation — see crate header), so the
+        // expected VM outcome is ALC-LAYOUT-NOTFOUND; INJECTED
+        // proves the write on any VM where HDEF enumerates.
+        let mut outcome = "ALC-LAYOUT-NOTFOUND";
+        for path in [
+            "IOService:/AppleACPIPlatformExpert/PCI0/HDEF@1f,3",
+            "/AppleACPIPlatformExpert/PCI0/HDEF@1f,3",
+            "IODeviceTree:/AppleACPIPlatformExpert/PCI0/HDEF@1f,3",
+        ] {
+            match ctx.device_set_property(path, "layout-id", DeviceValue::Number(1)) {
+                Ok(()) => {
+                    outcome = "ALC-LAYOUT-INJECTED";
+                    break;
+                }
+                Err(Status::NOT_FOUND) => {}
+                Err(_) => {
+                    outcome = "ALC-LAYOUT-FAIL";
+                    break;
+                }
+            }
+        }
+        ctx.log_info(outcome);
         Ok(())
     }
 

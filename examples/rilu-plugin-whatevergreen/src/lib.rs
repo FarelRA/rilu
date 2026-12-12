@@ -87,7 +87,7 @@ impl WhateverGreen {
 #[rilu_plugin(
     id = "dev.rilu.plugin.whatevergreen",
     name = "WhateverGreen",
-    capabilities = "kext_patch, boot_args",
+    capabilities = "kext_patch, boot_args, device_info",
     deps = [
         ("com.apple.driver.AppleGraphicsDevicePolicy", "", ""),
         ("com.apple.driver.AppleGraphicsControl", "", ""),
@@ -144,6 +144,36 @@ impl Plugin for WhateverGreen {
         }
         if !self.pikera() && !self.vit9696() {
             ctx.log_info("WEG-AGDP-SKIP");
+        }
+        Ok(())
+    }
+
+    fn on_user_ready(&mut self, ctx: &mut Context<'_>) -> Result<()> {
+        // Framebuffer property injection subset (mechanism proof):
+        // `AAPL,ig-platform-id` (Coffee Lake GT2 value) written on
+        // the PCI root entry and read back — the same setProperty
+        // shape WhateverGreen uses for IGPU framebuffer injection.
+        // The VM has no IGPU; the write lands on the PCI0 entry
+        // proven present by the OSBoolean probe, so this proves
+        // the mechanism, not IGPU semantics.
+        const FB_PATH: &str = "IOService:/AppleACPIPlatformExpert/PCI0";
+        const FB_PLATFORM_ID: [u8; 4] = [0x00, 0x00, 0x1B, 0x59];
+        match ctx.device_set_property(
+            FB_PATH,
+            "AAPL,ig-platform-id",
+            DeviceValue::Data(&FB_PLATFORM_ID),
+        ) {
+            Ok(()) => {
+                ctx.log_info("WEG-FB-INJECTED");
+                let mut buf = [0u8; 16];
+                match ctx.device_property(FB_PATH, "AAPL,ig-platform-id", &mut buf) {
+                    Ok(n) if buf.get(..n) == Some(FB_PLATFORM_ID.as_slice()) => {
+                        ctx.log_info("WEG-FB-VERIFIED");
+                    }
+                    _ => ctx.log_info("WEG-FB-MISMATCH"),
+                }
+            }
+            Err(_) => ctx.log_info("WEG-FB-FAIL"),
         }
         Ok(())
     }
