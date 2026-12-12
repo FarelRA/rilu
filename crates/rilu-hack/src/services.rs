@@ -12,7 +12,11 @@
 //! `INVALID_ARGUMENT` (ABI §7.9 convention) without truncating.
 
 use rilu_abi::Status;
+use rilu_murky::{KernelAlloc, KernelMemory};
+use rilu_pristine::journal::MemoryAccess;
 use rilu_pristine::services::{BackendRead, DeviceBackend, EfiBackend, FileBackend, NvramBackend};
+
+use crate::with_host;
 
 /// Config-root files are capped at 1 MiB (ABI §6 `FILE_READ`).
 pub const MAX_FILE_BYTES: usize = 1024 * 1024;
@@ -101,6 +105,67 @@ pub fn device_set_property<B: DeviceBackend>(
         _ => return Err(Status::INVALID_ARGUMENT),
     }
     backend.set_property(path, key, kind, value, number)
+}
+
+/// `vc_info` field offsets, measured from the guest `_vinfo`
+/// dump (2026-12-13, Tahoe recovery): height@0, width@4,
+/// depth@8, rowbytes@0xC, baseaddr@0x10 (u64).
+const VINFO_HEIGHT_OFF: usize = 0;
+const VINFO_ROWBYTES_OFF: usize = 12;
+const VINFO_BASEADDR_OFF: usize = 16;
+/// Maximum console snapshot retained (16 MiB).
+const FB_CAPTURE_MAX: u64 = 16 * 1024 * 1024;
+
+/// Snapshot the boot console framebuffer into host-owned storage
+/// (`-gfxrst` COPY phase 1, ABI 1.7): resolve `_vinfo` in the
+/// kernel symtab, read its geometry, copy `rowbytes*height` bytes
+/// from the console base address. Returns the captured length.
+/// Idempotent re-capture replaces the previous snapshot.
+/// # Errors
+/// `UNSUPPORTED` without `DEVICE_INFO`; `NOT_FOUND` when `_vinfo`
+/// is absent; `INVALID_ARGUMENT` for implausible geometry;
+/// `NO_MEMORY` on allocation failure; backend statuses propagate.
+pub fn fb_capture(token: u32) -> Result<u64, Status> {
+    require_cap(token, rilu_abi::CAP_DEVICE_INFO)?;
+    let vinfo_addr = with_host(|state: &mut crate::HostState| -> Result<u64, Status> {
+        let image = state.image.as_ref().ok_or(Status::NOT_FOUND)?;
+        let table = state.symbols.as_ref().ok_or(Status::NOT_FOUND)?;
+        Ok(table.resolve(image, &["_vinfo"])?.addr)
+    })?;
+    let mut header = [0u8; 24];
+    KernelMemory.read_bytes(vinfo_addr, &mut header)?;
+    let height = u32::from_le_bytes(
+        header
+            .get(VINFO_HEIGHT_OFF..VINFO_HEIGHT_OFF + 4)
+            .and_then(|b| b.try_into().ok())
+            .unwrap_or([0; 4]),
+    );
+    let rowbytes = u32::from_le_bytes(
+        header
+            .get(VINFO_ROWBYTES_OFF..VINFO_ROWBYTES_OFF + 4)
+            .and_then(|b| b.try_into().ok())
+            .unwrap_or([0; 4]),
+    );
+    let baseaddr = u64::from_le_bytes(
+        header
+            .get(VINFO_BASEADDR_OFF..VINFO_BASEADDR_OFF + 8)
+            .and_then(|b| b.try_into().ok())
+            .unwrap_or([0; 8]),
+    );
+    let total = u64::from(rowbytes).saturating_mul(u64::from(height));
+    if baseaddr == 0 || total == 0 || total > FB_CAPTURE_MAX {
+        return Err(Status::INVALID_ARGUMENT);
+    }
+    let total_usize = usize::try_from(total).map_err(|_| Status::INVALID_ARGUMENT)?;
+    let mut copy: alloc::vec::Vec<u8, KernelAlloc> = alloc::vec::Vec::new_in(KernelAlloc);
+    copy.try_reserve_exact(total_usize)
+        .map_err(|_| Status::NO_MEMORY)?;
+    copy.resize(total_usize, 0);
+    KernelMemory.read_bytes(baseaddr, &mut copy)?;
+    with_host(|state: &mut crate::HostState| {
+        state.fb_saved = copy;
+    });
+    Ok(total)
 }
 
 /// EFI variable read (`EFI_RUNTIME`, read-only in v1).

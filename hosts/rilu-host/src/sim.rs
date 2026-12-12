@@ -671,6 +671,11 @@ impl HostBackend for Sim {
         Ok(())
     }
 
+    fn fb_capture(&self, token: u32) -> Result<u64, Status> {
+        self.require(token, rilu_abi::CAP_DEVICE_INFO)?;
+        Err(Status::NOT_FOUND)
+    }
+
     fn efi_variable(&self, token: u32, name: &str, out: &mut [u8]) -> Result<usize, Status> {
         self.require(token, rilu_abi::CAP_EFI_RUNTIME)?;
         let st = self.state.borrow();

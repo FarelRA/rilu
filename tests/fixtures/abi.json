@@ -1,5 +1,5 @@
 {
-  "abi": {"major": 1, "minor": 6},
+  "abi": {"major": 1, "minor": 7},
   "types": [
     {"name": "KmodInfo", "size": 196, "align": 4, "fields": [{"name": "next", "offset": 0}, {"name": "info_version", "offset": 8}, {"name": "id", "offset": 12}, {"name": "name", "offset": 16}, {"name": "version", "offset": 80}, {"name": "reference_count", "offset": 144}, {"name": "reference_list", "offset": 148}, {"name": "address", "offset": 156}, {"name": "size", "offset": 164}, {"name": "hdr_size", "offset": 172}, {"name": "start", "offset": 180}, {"name": "stop", "offset": 188}]},
     {"name": "AbiVersion", "size": 4, "align": 2, "fields": [{"name": "major", "offset": 0}, {"name": "minor", "offset": 2}]},
@@ -27,7 +27,7 @@
     {"name": "KextApiV1", "size": 32, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "version", "offset": 8}, {"name": "is_loaded", "offset": 16}, {"name": "uuid", "offset": 24}]},
     {"name": "UserPatchRequestV1", "size": 104, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "image_uuid", "offset": 8}, {"name": "flags", "offset": 24}, {"name": "image_name", "offset": 32}, {"name": "segment", "offset": 48}, {"name": "offset", "offset": 64}, {"name": "expected", "offset": 72}, {"name": "replacement", "offset": 88}]},
     {"name": "UserApiV1", "size": 24, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "patch", "offset": 8}, {"name": "revert", "offset": 16}]},
-    {"name": "DeviceApiV1", "size": 24, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "get_property", "offset": 8}]},
+    {"name": "DeviceApiV1", "size": 32, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "get_property", "offset": 8}]},
     {"name": "EfiApiV1", "size": 16, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "get_variable", "offset": 8}]},
     {"name": "NvramApiV1", "size": 24, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "get", "offset": 8}, {"name": "set", "offset": 16}]},
     {"name": "FileApiV1", "size": 16, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "read", "offset": 8}]},

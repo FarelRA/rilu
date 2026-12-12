@@ -18,7 +18,7 @@
 /// imports `RILU_HOST_API_V2`, which a v1 host does not export).
 pub const RILU_ABI_MAJOR: u16 = 1;
 /// ABI minor version. Append-only within 1.x.
-pub const RILU_ABI_MINOR: u16 = 6;
+pub const RILU_ABI_MINOR: u16 = 7;
 
 /// The ABI version this crate describes.
 pub const RILU_ABI_VERSION: AbiVersion = AbiVersion {
@@ -796,7 +796,8 @@ pub struct UserApiV1 {
     pub revert: Option<unsafe extern "C" fn(u32, u32) -> Status>,
 }
 
-/// Device sub-table (size 24, @since 1.0; `set_property` @since 1.5).
+/// Device sub-table (size 32, @since 1.0; `set_property` @since 1.5;
+/// `fb_capture` @since 1.7).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct DeviceApiV1 {
@@ -813,6 +814,10 @@ pub struct DeviceApiV1 {
     /// bytes (empty for NUMBER/BOOL), `number` carries NUMBER/BOOL.
     pub set_property:
         Option<unsafe extern "C" fn(u32, StrRef, StrRef, u32, SliceRef<u8>, u64) -> Status>,
+    /// Snapshot the boot console framebuffer (`_vinfo` contents)
+    /// into host-owned storage and report its byte length via
+    /// `out_len` (@since 1.7, `-gfxrst` COPY phase 1).
+    pub fb_capture: Option<unsafe extern "C" fn(u32, *mut u64) -> Status>,
 }
 
 /// EFI sub-table (size 16, @since 1.0): read-only variables.
@@ -951,7 +956,7 @@ pub struct HostApiV1 {
 const _: () = {
     use core::mem::{align_of, offset_of, size_of};
 
-    assert!(RILU_ABI_MAJOR == 1 && RILU_ABI_MINOR == 6);
+    assert!(RILU_ABI_MAJOR == 1 && RILU_ABI_MINOR == 7);
     assert!(size_of::<KmodInfo>() == 196);
     assert!(align_of::<KmodInfo>() == 4);
     assert!(offset_of!(KmodInfo, start) == 180);
@@ -1009,7 +1014,7 @@ const _: () = {
     assert!(size_of::<PatchApiV1>() == 40);
     assert!(size_of::<KextApiV1>() == 32);
     assert!(size_of::<UserApiV1>() == 24);
-    assert!(size_of::<DeviceApiV1>() == 24);
+    assert!(size_of::<DeviceApiV1>() == 32);
     assert!(size_of::<EfiApiV1>() == 16);
     assert!(size_of::<NvramApiV1>() == 24);
     assert!(size_of::<FileApiV1>() == 16);
@@ -1070,10 +1075,10 @@ mod tests {
 
     #[test]
     fn abi_compatibility_matrix() {
-        let host = AbiVersion { major: 1, minor: 6 };
+        let host = AbiVersion { major: 1, minor: 7 };
         assert!(AbiVersion { major: 1, minor: 0 }.is_compatible_with(host));
-        assert!(AbiVersion { major: 1, minor: 6 }.is_compatible_with(host));
-        assert!(!AbiVersion { major: 1, minor: 7 }.is_compatible_with(host));
+        assert!(AbiVersion { major: 1, minor: 7 }.is_compatible_with(host));
+        assert!(!AbiVersion { major: 1, minor: 8 }.is_compatible_with(host));
         assert!(!AbiVersion { major: 2, minor: 0 }.is_compatible_with(host));
         assert!(!AbiVersion { major: 0, minor: 9 }.is_compatible_with(host));
     }

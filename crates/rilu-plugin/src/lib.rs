@@ -345,6 +345,12 @@ pub trait HostBackend {
         key: &str,
         value: &DeviceValue<'_>,
     ) -> Result<()>;
+    /// Snapshot the boot console framebuffer into host storage;
+    /// returns captured byte length (`-gfxrst` COPY phase 1).
+    /// # Errors
+    /// `UNSUPPORTED` without `DEVICE_INFO`, `NOT_FOUND` when the
+    /// console vinfo is unavailable.
+    fn fb_capture(&self, token: u32) -> Result<u64>;
     /// Read-only EFI runtime variable; returns bytes written.
     /// # Errors
     /// `UNSUPPORTED` without `EFI_RUNTIME`, `NOT_FOUND`, `INVALID_ARGUMENT`.
@@ -641,6 +647,14 @@ impl<'a> Context<'a> {
     ) -> Result<()> {
         self.backend
             .device_set_property(self.token, device_path, key, &value)
+    }
+
+    /// Snapshot the boot console framebuffer (see
+    /// [`HostBackend::fb_capture`]); returns captured length.
+    /// # Errors
+    /// `UNSUPPORTED` without `DEVICE_INFO`, `NOT_FOUND`.
+    pub fn fb_capture(&self) -> Result<u64> {
+        self.backend.fb_capture(self.token)
     }
 
     /// Read an EFI runtime variable into `out`; returns bytes written.
