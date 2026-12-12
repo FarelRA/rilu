@@ -119,12 +119,14 @@ grep -qx "PLUGIN-EFI-MISSING" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "CRYPT-PATCHED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # Typed hook (ADR-0014): armed + fired with call-original in guest.
 grep -qx "PLUGIN-HOOK-ARMED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
-grep -qx "HOOK-FIRED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# Substring (not -x): concurrent serial writers from two kexts
+# occasionally interleave bytes into this line (guest-proven garble).
+grep -q "HOOK-FIRED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # RestrictEvents migration (M5): vn_getpath resolved at Phase A, page
 # hook armed + fired in guest, pure replacement logic self-test OK.
 grep -qx "RILU-VNPATH-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "REV-ARMED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
-grep -qx "HOOKPAGE-FIRED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+grep -q "HOOKPAGE-FIRED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "REV-SELFTEST-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # kmod_stop refusal predicate (Phase-B self-test): refused while
 # the self-test patch was live, clean after revert.
