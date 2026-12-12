@@ -331,7 +331,7 @@ fn build_kext(opts: &Opts) -> Result<ExitCode, String> {
             &root().join("dist/objects"),
         )?;
 
-        // Info.plist BEFORE signing (signing seals it).
+        // Info.plist generated into the bundle before packaging.
         let plist = root().join("dist/Rilu.kext/Contents/Info.plist");
         host_tool(
             &[
@@ -352,10 +352,7 @@ fn build_kext(opts: &Opts) -> Result<ExitCode, String> {
             valued: Default::default(),
             positional: vec![bin.to_string_lossy().into_owned()],
         })?;
-        println!(
-            "built {} (unsigned, pre-sign reproducible form)",
-            bin.display()
-        );
+        println!("built {} (unsigned reproducible form)", bin.display());
         Ok(ExitCode::SUCCESS)
     } else if opts.has("preview") {
         // Linux shape preview ONLY: LLD emits MH_BUNDLE with no external
@@ -643,8 +640,9 @@ fn package(opts: &Opts) -> Result<ExitCode, String> {
     let dest_bundle = out_dir.join("Rilu.kext");
     std::fs::create_dir_all(dest_bundle.join("Contents/MacOS")).map_err(|e| e.to_string())?;
     std::fs::copy(&binary, dest_bundle.join("Contents/MacOS/Rilu")).map_err(|e| e.to_string())?;
-    // Plist must exist BEFORE any signing step; package only assembles the
-    // unsigned bundle here (signing is a separate, gated release step).
+    // Package assembles the unsigned bundle (Rilu ships unsigned by
+    // design: OpenCore loading needs no signature — see ADR-0015
+    // context and roadmap M4 signing waiver).
     let plist_src = src.join("Contents/Info.plist");
     if plist_src.exists() {
         std::fs::copy(&plist_src, dest_bundle.join("Contents/Info.plist"))
@@ -666,7 +664,7 @@ fn package(opts: &Opts) -> Result<ExitCode, String> {
     )
     .map_err(|e| e.to_string())?;
     if !opts.has("unsigned") {
-        println!("note: package is unsigned; signing is a gated release step");
+        println!("note: package is unsigned by design (no signing step exists)");
     }
     println!("packaged {} (sha256 {digest})", dest_bundle.display());
     Ok(ExitCode::SUCCESS)
