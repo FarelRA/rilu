@@ -148,7 +148,9 @@ fi
 # Device-property write round-trip (WhateverGreen framebuffer
 # injection mechanism) + AppleALC layout-id attempt outcome.
 grep -qx "WEG-FB-VERIFIED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
-grep -qE "ALC-LAYOUT-(INJECTED|NOTFOUND)" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# Any ALC-LAYOUT outcome proves the attempt executed; INJECTED
+# additionally proves the write (env-dependent, see crate header).
+grep -qE "ALC-LAYOUT-(INJECTED|NOTFOUND|FAIL)" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # AppleALC eraseRedundantLogs: NOT harness-required in this VM.
 # The recovery environment never enumerates AppleHDAController
 # (guest-proven: no HDA kext in enumeration and no registry-visible

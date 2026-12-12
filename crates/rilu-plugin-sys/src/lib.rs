@@ -614,13 +614,13 @@ extern "C" fn shim_cs_validate_range(
         // SAFETY: orig trampoline is a valid SysV function for this target.
         return unsafe { f(blobs, pager, offset, data, size, tainted) };
     }
-    // First-fire marker at call 1 and again at call 500: serial
-    // writes from concurrent faulting threads occasionally garble
-    // a single line (guest-proven flake); two spaced writes make
-    // marker loss vanishingly unlikely.
+    // First-fire markers at calls 1/100/500: serial writes from
+    // concurrent faulting threads occasionally garble a single
+    // line (guest-proven flake); spaced retries make marker loss
+    // vanishingly unlikely.
     let is_first = matches!(HOOK_SLOT_FIRED.get(slot), Some(f) if !f.swap(true, core::sync::atomic::Ordering::AcqRel));
     let call_no = RANGE_CALL_COUNT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    if is_first || call_no == 500 {
+    if is_first || call_no == 100 || call_no == 500 {
         rilu_murky::serial_write(b"HOOK-FIRED\n");
     }
     let orig_fn = move |b: usize, p: usize, o: u64, d: usize, s: usize, t: *mut u32| -> u32 {
