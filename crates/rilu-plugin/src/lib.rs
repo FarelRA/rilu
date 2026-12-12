@@ -261,6 +261,22 @@ impl<'a> Patch<'a> {
     }
 }
 
+/// Typed device-property value for
+/// [`Context::device_set_property`] (ABI 1.5): `Data` → `OSData`
+/// bytes, `Str` → `OSString`, `Number` → `OSNumber` (64-bit),
+/// `Bool` → `OSBoolean` singleton.
+#[derive(Debug, Clone, Copy)]
+pub enum DeviceValue<'a> {
+    /// `OSData` bytes.
+    Data(&'a [u8]),
+    /// `OSString` contents (without NUL terminator).
+    Str(&'a str),
+    /// `OSNumber` 64-bit value.
+    Number(u64),
+    /// `OSBoolean` value.
+    Bool(bool),
+}
+
 /// Host backend implemented by the real host glue (`rilu-plugin-sys`) and
 /// by the host simulator (`rilu-host sim`). Author code never sees this
 /// trait's implementations — only [`Context`].
@@ -318,6 +334,17 @@ pub trait HostBackend {
         key: &str,
         out: &mut [u8],
     ) -> Result<usize>;
+    /// `IORegistry` property write (ABI 1.5).
+    /// # Errors
+    /// `UNSUPPORTED` without `DEVICE_INFO`, `NOT_FOUND` (device
+    /// absent), `INVALID_ARGUMENT` (oversized/invalid value).
+    fn device_set_property(
+        &self,
+        token: u32,
+        device_path: &str,
+        key: &str,
+        value: &DeviceValue<'_>,
+    ) -> Result<()>;
     /// Read-only EFI runtime variable; returns bytes written.
     /// # Errors
     /// `UNSUPPORTED` without `EFI_RUNTIME`, `NOT_FOUND`, `INVALID_ARGUMENT`.
@@ -551,6 +578,24 @@ impl<'a> Context<'a> {
             .device_property(self.token, device_path, key, out)
     }
 
+    /// Write an `IORegistry` property on the device at
+    /// `device_path` (same plane rules as
+    /// [`Context::device_property`]). The write persists for the
+    /// boot (there is no unset primitive in v1), matching Lilu
+    /// property injection semantics.
+    /// # Errors
+    /// `UNSUPPORTED` without `DEVICE_INFO`, `NOT_FOUND`,
+    /// `INVALID_ARGUMENT` (oversized value).
+    pub fn device_set_property(
+        &self,
+        device_path: &str,
+        key: &str,
+        value: DeviceValue<'_>,
+    ) -> Result<()> {
+        self.backend
+            .device_set_property(self.token, device_path, key, &value)
+    }
+
     /// Read an EFI runtime variable into `out`; returns bytes written.
     /// # Errors
     /// `NOT_FOUND` / `INVALID_ARGUMENT` / `UNSUPPORTED`.
@@ -693,8 +738,8 @@ pub mod prelude {
     pub use super::rilu_plugin;
     pub use super::{
         Context, CsValidatePageCallback, CsValidatePageOrig, CsValidateRangeCallback,
-        CsValidateRangeOrig, HOOK_CS_VALIDATE_PAGE, HOOK_CS_VALIDATE_RANGE, HookHandle, KextId,
-        KextInfo, Patch, PatchId, Plugin, PluginMeta, PluginToken, ProcessEvent, Result, Status,
-        SymbolId,
+        CsValidateRangeOrig, DeviceValue, HOOK_CS_VALIDATE_PAGE, HOOK_CS_VALIDATE_RANGE,
+        HookHandle, KextId, KextInfo, Patch, PatchId, Plugin, PluginMeta, PluginToken,
+        ProcessEvent, Result, Status, SymbolId,
     };
 }

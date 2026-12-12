@@ -18,7 +18,7 @@
 /// imports `RILU_HOST_API_V2`, which a v1 host does not export).
 pub const RILU_ABI_MAJOR: u16 = 1;
 /// ABI minor version. Append-only within 1.x.
-pub const RILU_ABI_MINOR: u16 = 4;
+pub const RILU_ABI_MINOR: u16 = 5;
 
 /// The ABI version this crate describes.
 pub const RILU_ABI_VERSION: AbiVersion = AbiVersion {
@@ -36,6 +36,20 @@ pub const MAX_DEPENDENCIES: u64 = 64;
 pub const MAX_DISABLE_ARGS: u64 = 16;
 /// Maximum expected/replacement patch bytes (`abi.md` §2.2).
 pub const MAX_PATCH_BYTES: u64 = 4096;
+
+/// Device property value kinds for `DeviceApiV1::set_property`
+/// (@since 1.5): `DATA` (`OSData` bytes in the slice), `STRING`
+/// (`OSString` from slice bytes), `NUMBER` (`number` arg, 64-bit),
+/// `BOOL` (`number != 0`, `OSBoolean` singleton).
+pub const DEVICE_VALUE_DATA: u32 = 0;
+/// See [`DEVICE_VALUE_DATA`].
+pub const DEVICE_VALUE_STRING: u32 = 1;
+/// See [`DEVICE_VALUE_DATA`].
+pub const DEVICE_VALUE_NUMBER: u32 = 2;
+/// See [`DEVICE_VALUE_DATA`].
+pub const DEVICE_VALUE_BOOL: u32 = 3;
+/// Maximum byte payload for a device property write (ABI 1.5).
+pub const MAX_DEVICE_VALUE_BYTES: u64 = 4096;
 /// Maximum patch description bytes (`abi.md` §7.5).
 pub const MAX_PATCH_DESCRIPTION: u64 = 128;
 
@@ -782,7 +796,7 @@ pub struct UserApiV1 {
     pub revert: Option<unsafe extern "C" fn(u32, u32) -> Status>,
 }
 
-/// Device sub-table (size 16, @since 1.0): `(buffer, in/out len)` convention.
+/// Device sub-table (size 24, @since 1.0; `set_property` @since 1.5).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct DeviceApiV1 {
@@ -794,6 +808,11 @@ pub struct DeviceApiV1 {
     /// with the required length in `out_len`.
     pub get_property:
         Option<unsafe extern "C" fn(u32, StrRef, StrRef, *mut u8, *mut u64) -> Status>,
+    /// `IORegistry` property write (@since 1.5): `kind` selects the
+    /// value encoding (`DEVICE_VALUE_*`); `value` carries DATA/STRING
+    /// bytes (empty for NUMBER/BOOL), `number` carries NUMBER/BOOL.
+    pub set_property:
+        Option<unsafe extern "C" fn(u32, StrRef, StrRef, u32, SliceRef<u8>, u64) -> Status>,
 }
 
 /// EFI sub-table (size 16, @since 1.0): read-only variables.
@@ -927,7 +946,7 @@ pub struct HostApiV1 {
 const _: () = {
     use core::mem::{align_of, offset_of, size_of};
 
-    assert!(RILU_ABI_MAJOR == 1 && RILU_ABI_MINOR == 4);
+    assert!(RILU_ABI_MAJOR == 1 && RILU_ABI_MINOR == 5);
     assert!(size_of::<KmodInfo>() == 196);
     assert!(align_of::<KmodInfo>() == 4);
     assert!(offset_of!(KmodInfo, start) == 180);
@@ -985,7 +1004,7 @@ const _: () = {
     assert!(size_of::<PatchApiV1>() == 40);
     assert!(size_of::<KextApiV1>() == 32);
     assert!(size_of::<UserApiV1>() == 24);
-    assert!(size_of::<DeviceApiV1>() == 16);
+    assert!(size_of::<DeviceApiV1>() == 24);
     assert!(size_of::<EfiApiV1>() == 16);
     assert!(size_of::<NvramApiV1>() == 24);
     assert!(size_of::<FileApiV1>() == 16);
@@ -1046,10 +1065,10 @@ mod tests {
 
     #[test]
     fn abi_compatibility_matrix() {
-        let host = AbiVersion { major: 1, minor: 4 };
+        let host = AbiVersion { major: 1, minor: 5 };
         assert!(AbiVersion { major: 1, minor: 0 }.is_compatible_with(host));
-        assert!(AbiVersion { major: 1, minor: 4 }.is_compatible_with(host));
-        assert!(!AbiVersion { major: 1, minor: 5 }.is_compatible_with(host));
+        assert!(AbiVersion { major: 1, minor: 5 }.is_compatible_with(host));
+        assert!(!AbiVersion { major: 1, minor: 6 }.is_compatible_with(host));
         assert!(!AbiVersion { major: 2, minor: 0 }.is_compatible_with(host));
         assert!(!AbiVersion { major: 0, minor: 9 }.is_compatible_with(host));
     }

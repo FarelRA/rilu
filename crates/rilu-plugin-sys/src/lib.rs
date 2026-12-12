@@ -879,6 +879,47 @@ impl HostBackend for SysBackend {
         }
     }
 
+    fn device_set_property(
+        &self,
+        token: u32,
+        device_path: &str,
+        key: &str,
+        value: &DeviceValue<'_>,
+    ) -> Result<(), Status> {
+        let host = self.host_or_unsupported()?;
+        let table = host.device;
+        if table.is_null() {
+            return Err(Status::UNSUPPORTED);
+        }
+        // SAFETY: bootstrap-validated host table.
+        let table_ref = unsafe { &*table };
+        let Some(set) = table_ref.set_property else {
+            return Err(Status::UNSUPPORTED);
+        };
+        let (kind, bytes, number): (u32, &[u8], u64) = match value {
+            DeviceValue::Data(b) => (rilu_abi::DEVICE_VALUE_DATA, *b, 0),
+            DeviceValue::Str(s) => (rilu_abi::DEVICE_VALUE_STRING, s.as_bytes(), 0),
+            DeviceValue::Number(n) => (rilu_abi::DEVICE_VALUE_NUMBER, &[], *n),
+            DeviceValue::Bool(b) => (rilu_abi::DEVICE_VALUE_BOOL, &[], u64::from(*b)),
+        };
+        let slice = rilu_abi::SliceRef {
+            ptr: bytes.as_ptr(),
+            len: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+        };
+        // SAFETY: set_property signature per ABI 1.5; slices live for the call.
+        let st = unsafe {
+            set(
+                token,
+                str_ref(device_path),
+                str_ref(key),
+                kind,
+                slice,
+                number,
+            )
+        };
+        if st.is_error() { Err(st) } else { Ok(()) }
+    }
+
     fn device_property(
         &self,
         token: u32,
