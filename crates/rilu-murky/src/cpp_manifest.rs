@@ -53,6 +53,9 @@ pub const OSOBJECT_RETAIN_MANGLED: &str = "_ZNK8OSObject6retainEv";
 /// `_ZN8OSObject4freeEv` (virtual).
 pub const OSOBJECT_FREE_MANGLED: &str = "_ZN8OSObject4freeEv";
 
+/// `__ZN13IOFramebuffer6initFBEv` (kext-hook).
+pub const IOFRAMEBUFFER_INITFB_MANGLED: &str = "__ZN13IOFramebuffer6initFBEv";
+
 // Hook registry (ADR-0014 precondition 2): curated runtime-resolved
 // kernel-function targets in hook-id order. Signatures are
 // verified against Lilu's FunctionCast declarations; presence in
@@ -65,5 +68,27 @@ pub const HOOK_CS_VALIDATE_RANGE_SIG: &str = "cs_validate_range";
 pub const HOOK_CS_VALIDATE_PAGE_SYMBOL: &str = "_cs_validate_page";
 pub const HOOK_CS_VALIDATE_PAGE_SIG: &str = "cs_validate_page";
 
+/// Hook `io_service_copy_existing_services` (`_ZN9IOService20copyExistingServicesEP12OSDictionaryjj`) signature `io_service_copy_existing_services`.
+pub const HOOK_IO_SERVICE_COPY_EXISTING_SERVICES_SYMBOL: &str =
+    "_ZN9IOService20copyExistingServicesEP12OSDictionaryjj";
+pub const HOOK_IO_SERVICE_COPY_EXISTING_SERVICES_SIG: &str = "io_service_copy_existing_services";
+
 /// All curated hook target symbols, in hook-id order.
-pub const HOOK_TARGET_SYMBOLS: &[&str] = &["_cs_validate_range", "_cs_validate_page"];
+pub const HOOK_TARGET_SYMBOLS: &[&str] = &[
+    "_cs_validate_range",
+    "_cs_validate_page",
+    "_ZN9IOService20copyExistingServicesEP12OSDictionaryjj",
+];
+// Kext-scoped hook registry (ADR-0014 extension): curated
+// runtime-resolved targets inside delivered kexts, in
+// kext-hook-id order. Existence is guest-proven when a
+// plugin creates the hook after delivery.
+/// Kext hook `ioframebuffer_initfb` (`__ZN13IOFramebuffer6initFBEv` in `com.apple.iokit.IOGraphicsFamily`) signature `ioframebuffer_initfb`.
+pub const KEXT_HOOK_IOFRAMEBUFFER_INITFB_KID: &str = "com.apple.iokit.IOGraphicsFamily";
+pub const KEXT_HOOK_IOFRAMEBUFFER_INITFB_SYMBOL: &str = "__ZN13IOFramebuffer6initFBEv";
+
+/// All curated kext hook targets (kext id, symbol), in id order.
+pub const KEXT_HOOK_TARGETS: &[(&str, &str)] = &[(
+    "com.apple.iokit.IOGraphicsFamily",
+    "__ZN13IOFramebuffer6initFBEv",
+)];

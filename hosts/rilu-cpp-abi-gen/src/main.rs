@@ -33,6 +33,8 @@ struct Entry {
     rust_name: String,
     mangled: String,
     signature: String,
+    /// Extra token: kext bundle identifier for `kext-hook`, empty otherwise.
+    extra: String,
 }
 
 fn parse_manifest(text: &str) -> Result<Vec<Entry>, String> {
@@ -42,11 +44,20 @@ fn parse_manifest(text: &str) -> Result<Vec<Entry>, String> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let mut parts = line.splitn(4, ' ');
+        // `kext-hook` lines carry 5 tokens (kind, name, mangled,
+        // sig-id, kext id); other kinds keep the legacy 4-token
+        // shape where `direct` signatures may contain spaces.
+        let is_kext_hook = line.starts_with("kext-hook ");
+        let mut parts: std::iter::Peekable<_> = if is_kext_hook {
+            line.splitn(5, ' ').peekable()
+        } else {
+            line.splitn(4, ' ').peekable()
+        };
         let kind = parts.next().unwrap_or("").to_string();
         let rust_name = parts.next().unwrap_or("").to_string();
         let mangled = parts.next().unwrap_or("").to_string();
         let signature = parts.next().unwrap_or("").trim().to_string();
+        let extra = parts.next().unwrap_or("").trim().to_string();
         if kind.is_empty() || rust_name.is_empty() || mangled.is_empty() {
             return Err(format!("manifest line {} malformed: {line:?}", n + 1));
         }
@@ -62,11 +73,18 @@ fn parse_manifest(text: &str) -> Result<Vec<Entry>, String> {
                 n + 1
             ));
         }
+        if kind == "kext-hook" && (signature.is_empty() || extra.is_empty()) {
+            return Err(format!(
+                "manifest line {}: kext-hook entry needs sig id + kext id",
+                n + 1
+            ));
+        }
         out.push(Entry {
             kind,
             rust_name,
             mangled,
             signature,
+            extra,
         });
     }
     Ok(out)
@@ -161,6 +179,32 @@ fn generate_raw(entries: &[Entry]) -> String {
             symbols.join(", ")
         ));
     }
+    let kext_hooks: Vec<&Entry> = entries.iter().filter(|e| e.kind == "kext-hook").collect();
+    if !kext_hooks.is_empty() {
+        out.push_str("// Kext-scoped hook registry (ADR-0014 extension): curated\n");
+        out.push_str("// runtime-resolved targets inside delivered kexts, in\n");
+        out.push_str("// kext-hook-id order. Existence is guest-proven when a\n");
+        out.push_str("// plugin creates the hook after delivery.\n");
+        for e in &kext_hooks {
+            let const_name = e.rust_name.to_ascii_uppercase();
+            out.push_str(&format!(
+                "/// Kext hook `{}` (`{}` in `{}`) signature `{}`.\npub const KEXT_HOOK_{const_name}_KID: &str = \"{}\";\n",
+                e.rust_name, e.mangled, e.extra, e.signature, e.extra
+            ));
+            out.push_str(&format!(
+                "pub const KEXT_HOOK_{const_name}_SYMBOL: &str = \"{}\";\n\n",
+                e.mangled
+            ));
+        }
+        let pairs: Vec<String> = kext_hooks
+            .iter()
+            .map(|e| format!("(\"{}\", \"{}\")", e.extra, e.mangled))
+            .collect();
+        out.push_str(&format!(
+            "/// All curated kext hook targets (kext id, symbol), in id order.\npub const KEXT_HOOK_TARGETS: &[(&str, &str)] = &[{}];\n",
+            pairs.join(", ")
+        ));
+    }
     out
 }
 
@@ -208,7 +252,7 @@ fn run() -> Result<ExitCode, String> {
         // Hook targets are runtime-resolved kernel symbols, not linked
         // imports: golden-set membership does not apply (guest Phase-A
         // resolution is their existence proof, ADR-0014 precondition 2).
-        if e.kind == "hook" {
+        if e.kind == "hook" || e.kind == "kext-hook" {
             continue;
         }
         if !undefined.contains(&e.mangled) && !undefined.contains(&format!("_{}", e.mangled)) {

@@ -101,7 +101,7 @@ typedef struct efi_api_v1 { uint32_t size; abi_version abi; void *get_variable; 
 typedef struct nvram_api_v1 { uint32_t size; abi_version abi; void *get; void *set; } nvram_api_v1;
 typedef struct file_api_v1 { uint32_t size; abi_version abi; void *read; } file_api_v1;
 typedef struct boot_api_v1 { uint32_t size; abi_version abi; void *get; } boot_api_v1;
-typedef struct hook_api_v1 { uint32_t size; abi_version abi; void *create; void *enable; void *disable; void *remove; void *vnode_path; } hook_api_v1;
+typedef struct hook_api_v1 { uint32_t size; abi_version abi; void *create; void *enable; void *disable; void *remove; void *vnode_path; void *create_in_kext; } hook_api_v1;
 
 typedef struct host_api_v1 {
     uint32_t size;
@@ -127,7 +127,7 @@ typedef struct host_api_v1 {
 
 #define P(T) printf(#T "_size=%zu\n", sizeof(T))
 _Static_assert(sizeof(host_api_v1) == 152, "host_api_v1 size");
-_Static_assert(sizeof(hook_api_v1) == 48, "hook_api_v1 size");
+_Static_assert(sizeof(hook_api_v1) == 56, "hook_api_v1 size");
 _Static_assert(sizeof(patch_api_v1) == 40, "patch_api_v1 size");
 _Static_assert(sizeof(device_api_v1) == 24, "device_api_v1 size");
 _Static_assert(offsetof(host_api_v1, hooks) == 144, "host_api_v1 hooks offset");

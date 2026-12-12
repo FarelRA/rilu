@@ -333,6 +333,97 @@ fn shim_addr_page() -> usize {
     shim_cs_validate_page as *const () as usize
 }
 
+/// `SysV` address of the `copyExistingServices` shim (detour target).
+#[allow(clippy::as_conversions)] // fn ptr -> usize is the ABI representation
+fn shim_addr_ces() -> usize {
+    shim_copy_existing_services as *const () as usize
+}
+
+/// `SysV` address of the `IOFramebuffer::initFB` shim (detour target).
+#[allow(clippy::as_conversions)] // fn ptr -> usize is the ABI representation
+fn shim_addr_initfb() -> usize {
+    shim_ioframebuffer_initfb as *const () as usize
+}
+
+/// Slot-table lookup shared by the simple-target shims.
+fn hook_slot_lookup(slot: usize) -> (usize, usize) {
+    match (HOOK_SLOT_CB.get(slot), HOOK_SLOT_ARG.get(slot)) {
+        (Some(cb), Some(a)) => (
+            cb.load(core::sync::atomic::Ordering::Acquire),
+            a.load(core::sync::atomic::Ordering::Acquire),
+        ),
+        _ => (0, 0),
+    }
+}
+
+/// Detour shim for `IOService::copyExistingServices` (kernel
+/// hook id 2): forwards to the registered author callback with a
+/// safe call-original closure. Logs `HOOKCES-FIRED` once per slot.
+extern "C" fn shim_copy_existing_services(
+    orig: usize,
+    slot: usize,
+    service: usize,
+    dict: usize,
+    options: u32,
+    max_count: u32,
+) -> usize {
+    // SAFETY: orig is the host-built trampoline for this target.
+    let orig_target: unsafe extern "C" fn(usize, usize, u32, u32) -> usize = unsafe {
+        core::mem::transmute::<usize, unsafe extern "C" fn(usize, usize, u32, u32) -> usize>(orig)
+    };
+    let (cb_addr, user_arg) = hook_slot_lookup(slot);
+    if cb_addr == 0 {
+        // SAFETY: per trampoline contract above.
+        return unsafe { orig_target(service, dict, options, max_count) };
+    }
+    if let Some(fired) = HOOK_SLOT_FIRED.get(slot)
+        && !fired.swap(true, core::sync::atomic::Ordering::AcqRel)
+    {
+        rilu_murky::serial_write(b"HOOKCES-FIRED\n");
+    }
+    let orig_fn = move |d: usize, o: u32, m: u32| -> usize {
+        // SAFETY: per trampoline contract above.
+        unsafe { orig_target(service, d, o, m) }
+    };
+    let cb: rilu_plugin::CopyExistingServicesCallback =
+        // SAFETY: cb_addr came from a CopyExistingServicesCallback fn
+        // pointer registered through SysBackend::hook_create.
+        unsafe {
+            core::mem::transmute::<usize, rilu_plugin::CopyExistingServicesCallback>(cb_addr)
+        };
+    cb(user_arg, &orig_fn, service, dict, options, max_count)
+}
+
+/// Detour shim for `IOFramebuffer::initFB` (kext hook id 0):
+/// forwards to the registered author callback with a safe
+/// call-original closure. Logs `HOOKFBINIT-FIRED` once per slot.
+extern "C" fn shim_ioframebuffer_initfb(orig: usize, slot: usize, this: usize) -> i32 {
+    // SAFETY: orig is the host-built trampoline for this target.
+    let orig_target: unsafe extern "C" fn(usize) -> i32 =
+        unsafe { core::mem::transmute::<usize, unsafe extern "C" fn(usize) -> i32>(orig) };
+    let (cb_addr, user_arg) = hook_slot_lookup(slot);
+    if cb_addr == 0 {
+        // SAFETY: per trampoline contract above.
+        return unsafe { orig_target(this) };
+    }
+    if let Some(fired) = HOOK_SLOT_FIRED.get(slot)
+        && !fired.swap(true, core::sync::atomic::Ordering::AcqRel)
+    {
+        rilu_murky::serial_write(b"HOOKFBINIT-FIRED\n");
+    }
+    let orig_fn = move || -> i32 {
+        // SAFETY: per trampoline contract above.
+        unsafe { orig_target(this) }
+    };
+    let cb: rilu_plugin::IoFramebufferInitFbCallback =
+        // SAFETY: cb_addr came from an IoFramebufferInitFbCallback fn
+        // pointer registered through SysBackend::hook_create_in_kext.
+        unsafe {
+            core::mem::transmute::<usize, rilu_plugin::IoFramebufferInitFbCallback>(cb_addr)
+        };
+    cb(user_arg, &orig_fn, this)
+}
+
 /// First-fire flag for the page shim (serial marker once per boot).
 static HOOKPAGE_FIRED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// First-edit flag for the page shim (serial marker once per boot).
@@ -1066,12 +1157,57 @@ impl HostBackend for SysBackend {
         } else if hook_id == 1 {
             let slot = hook_slot_claim(callback, arg).ok_or(Status::NO_MEMORY)?;
             (shim_addr_page(), slot)
+        } else if hook_id == 2 {
+            // copyExistingServices (kernel scope, ABI 1.6).
+            let slot = hook_slot_claim(callback, arg).ok_or(Status::NO_MEMORY)?;
+            (shim_addr_ces(), slot)
         } else {
             (callback, arg)
         };
         let mut out = 0u32;
         // SAFETY: HookApiV1::create per ABI (token, id, callback, arg, out).
         let st = unsafe { create(token, hook_id, host_callback, host_arg, &raw mut out) };
+        if st.is_error() { Err(st) } else { Ok(out) }
+    }
+
+    fn hook_create_in_kext(
+        &self,
+        token: u32,
+        kext: KextId,
+        kext_hook_id: u32,
+        callback: usize,
+        arg: usize,
+    ) -> Result<u32, Status> {
+        let host = self.host_or_unsupported()?;
+        let table = host.hooks;
+        if table.is_null() {
+            return Err(Status::UNSUPPORTED);
+        }
+        // SAFETY: bootstrap-validated host table.
+        let table_ref = unsafe { &*table };
+        let Some(create) = table_ref.create_in_kext else {
+            return Err(Status::UNSUPPORTED);
+        };
+        // ioframebuffer_initfb (kext id 0) goes through the shim
+        // slot table (safe call-original handle, ABI 1.6).
+        let (host_callback, host_arg) = if kext_hook_id == 0 {
+            let slot = hook_slot_claim(callback, arg).ok_or(Status::NO_MEMORY)?;
+            (shim_addr_initfb(), slot)
+        } else {
+            (callback, arg)
+        };
+        let mut out = 0u32;
+        // SAFETY: HookApiV1::create_in_kext per ABI 1.6.
+        let st = unsafe {
+            create(
+                token,
+                kext.0,
+                kext_hook_id,
+                host_callback,
+                host_arg,
+                &raw mut out,
+            )
+        };
         if st.is_error() { Err(st) } else { Ok(out) }
     }
 

@@ -26,8 +26,11 @@ pub struct HookRecord {
     pub id: u32,
     /// Owning plugin token.
     pub owner: u32,
-    /// Curated registry id (index into `HOOK_TARGET_SYMBOLS`).
+    /// Curated registry id (index into `HOOK_TARGET_SYMBOLS`, or
+    /// into `KEXT_HOOK_TARGETS` when `kext_id != 0`).
     pub target_id: u32,
+    /// Scope kext id (0 = kernel scope).
+    pub kext_id: u64,
     /// Runtime target function address.
     pub target_addr: u64,
     /// Exec trampoline page base address.
@@ -93,6 +96,74 @@ pub fn create(
 ) -> Result<(), Status> {
     require_kernel_patch(token)?;
     let (target_addr, _symbol) = resolve_target(hook_id)?;
+    create_with_target(token, target_addr, hook_id, 0, callback, arg, out)
+}
+
+/// Create (disabled) hook for a kext-scoped curated target
+/// (`KEXT_HOOK_TARGETS[kext_hook_id]`) inside delivered kext
+/// `kext_id`. The kext identifier is re-verified against the
+/// registry entry; the symbol resolves from the kext's own
+/// symtab at create time (kext must already be loaded/delivered).
+///
+/// # Errors
+/// `UNSUPPORTED` without `CAP_KERNEL_PATCH`, `INVALID_ARGUMENT`
+/// unknown hook id or unsuitable prologue, `NOT_FOUND` kext not
+/// delivered/loaded, identifier mismatch, or symbol missing.
+pub fn create_in_kext(
+    token: u32,
+    kext_id: u64,
+    kext_hook_id: u32,
+    callback: u64,
+    arg: u64,
+    out: &mut u32,
+) -> Result<(), Status> {
+    require_kernel_patch(token)?;
+    let (expected_kext, symbol) = rilu_murky::cpp_manifest::KEXT_HOOK_TARGETS
+        .get(usize::try_from(kext_hook_id).unwrap_or(usize::MAX))
+        .copied()
+        .ok_or(Status::INVALID_ARGUMENT)?;
+    // Bind the delivered kext to the registry entry's identifier.
+    let identifier_matches = with_host(|state: &mut HostState| -> Result<bool, Status> {
+        let rec = state
+            .plugins
+            .iter()
+            .find(|r| r.token == token)
+            .ok_or(Status::NOT_FOUND)?;
+        if !rec.delivered.iter().any(|d| d.kext_id == kext_id) {
+            return Err(Status::NOT_FOUND);
+        }
+        let loaded = state
+            .loaded_kexts
+            .iter()
+            .find(|k| k.kext_id == kext_id)
+            .ok_or(Status::NOT_FOUND)?;
+        Ok(loaded.identifier == expected_kext.as_bytes())
+    })?;
+    if !identifier_matches {
+        return Err(Status::NOT_FOUND);
+    }
+    let target_addr = registry::resolve_kext_symbol_addr(token, kext_id, &[symbol])?;
+    create_with_target(
+        token,
+        target_addr,
+        kext_hook_id,
+        kext_id,
+        callback,
+        arg,
+        out,
+    )
+}
+
+/// Shared create path (prologue plan → trampoline → record).
+fn create_with_target(
+    token: u32,
+    target_addr: u64,
+    target_id: u32,
+    kext_id: u64,
+    callback: u64,
+    arg: u64,
+    out: &mut u32,
+) -> Result<(), Status> {
     let mut entry = [0u8; 32];
     KernelMemory.read_bytes(target_addr, &mut entry)?;
     // Plan for >= 12 bytes so the entry can use either a rel32 jump
@@ -111,7 +182,8 @@ pub fn create(
         state.hooks.push(HookRecord {
             id: state.next_hook,
             owner: token,
-            target_id: hook_id,
+            target_id,
+            kext_id,
             target_addr,
             page_addr,
             detour_addr,

@@ -31,6 +31,12 @@
 //!   for arbitrary properties.
 //! - `detect`/`ignore`/`cfgmap` modes are not ported (`cfgmap`
 //!   panics in the original on modern macOS anyway).
+//! - Route subset (ABI 1.6): `IOFramebuffer::initFB` hooked with
+//!   count-and-call-original semantics (the `-gfxrst` copy/zerofill
+//!   behavior of `wrapFramebufferInit` is not ported) and
+//!   `IOService::copyExistingServices` hooked count-and-call-
+//!   original (the GPU-service filtering of
+//!   `wrapCopyExistingServices` is not ported).
 //!
 //! This crate is pristine safe Rust: `#![forbid(unsafe_code)]`,
 //! depends only on `rilu-plugin`. Entry code lives in the
@@ -62,11 +68,35 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
 }
 
+/// `IOGraphicsFamily` bundle identifier (initFB hook scope).
+const IOGRAPHICS_ID: &str = "com.apple.iokit.IOGraphicsFamily";
+
+/// `IOFramebuffer::initFB` count-and-call-original hook.
+#[allow(clippy::too_many_arguments)] // mirrors the shim callback signature
+fn fbinit_cb(_arg: usize, orig: IoFramebufferInitFbOrig<'_>, _this: usize) -> i32 {
+    orig()
+}
+
+/// `IOService::copyExistingServices` count-and-call-original hook.
+#[allow(clippy::too_many_arguments)] // mirrors the shim callback signature
+fn ces_cb(
+    _arg: usize,
+    orig: CopyExistingServicesOrig<'_>,
+    _service: usize,
+    dict: usize,
+    options: u32,
+    max_count: u32,
+) -> usize {
+    orig(dict, options, max_count)
+}
+
 /// `WhateverGreen` plugin state (packed flags: bit0 pikera,
 /// bit1 vit9696, bit2 pikera applied, bit3 vit9696 applied).
 #[derive(Debug, Default)]
 pub struct WhateverGreen {
     mode: u8,
+    fbinit_hook: Option<HookHandle>,
+    ces_hook: Option<HookHandle>,
 }
 
 impl WhateverGreen {
@@ -87,10 +117,11 @@ impl WhateverGreen {
 #[rilu_plugin(
     id = "dev.rilu.plugin.whatevergreen",
     name = "WhateverGreen",
-    capabilities = "kext_patch, boot_args, device_info",
+    capabilities = "kernel_patch, kext_patch, boot_args, device_info",
     deps = [
         ("com.apple.driver.AppleGraphicsDevicePolicy", "", ""),
         ("com.apple.driver.AppleGraphicsControl", "", ""),
+        ("com.apple.iokit.IOGraphicsFamily", "", ""),
     ],
     min_host = "1.0.0",
     max_host = "0",
@@ -113,10 +144,47 @@ impl Plugin for WhateverGreen {
         if contains(value, b"vit9696") {
             mode |= 2;
         }
-        Ok(Self { mode })
+        Ok(Self {
+            mode,
+            fbinit_hook: None,
+            ces_hook: None,
+        })
+    }
+
+    fn on_patcher_ready(&mut self, ctx: &mut Context<'_>) -> Result<()> {
+        // copyExistingServices route subset (kernel scope): armed
+        // Phase A so driver-matching calls after boot fire it.
+        match ctx.hook_copy_existing_services(ces_cb, 0) {
+            Ok(handle) => match ctx.hook_enable(handle) {
+                Ok(()) => {
+                    self.ces_hook = Some(handle);
+                    ctx.log_info("WEG-CES-ARMED");
+                }
+                Err(_) => ctx.log_info("WEG-CES-ARMFAIL"),
+            },
+            Err(_) => ctx.log_info("WEG-CES-ARMFAIL"),
+        }
+        Ok(())
     }
 
     fn on_kext_loaded(&mut self, ctx: &mut Context<'_>, kext: &KextInfo<'_>) -> Result<()> {
+        if kext.identifier() == IOGRAPHICS_ID {
+            // initFB route subset (kext scope): count-and-call-original.
+            if self.fbinit_hook.is_none() {
+                let armed = ctx
+                    .hook_ioframebuffer_initfb(kext.id(), fbinit_cb, 0)
+                    .and_then(|handle| {
+                        ctx.hook_enable(handle).map(|()| {
+                            self.fbinit_hook = Some(handle);
+                        })
+                    });
+                match armed {
+                    Ok(()) => ctx.log_info("WEG-FBINIT-ARMED"),
+                    Err(_) => ctx.log_info("WEG-FBINIT-ARMFAIL"),
+                }
+            }
+            return Ok(());
+        }
         if kext.identifier() == AGC_ID {
             ctx.log_info("WEG-AGC-SEEN");
             return Ok(());
@@ -179,6 +247,12 @@ impl Plugin for WhateverGreen {
     }
 
     fn on_stop(&mut self, ctx: &mut Context<'_>) -> Result<()> {
+        if let Some(handle) = self.fbinit_hook.take() {
+            ctx.hook_remove(handle)?;
+        }
+        if let Some(handle) = self.ces_hook.take() {
+            ctx.hook_remove(handle)?;
+        }
         ctx.revert_all()
     }
 }

@@ -21,3 +21,6 @@ hook cs_validate_page _cs_validate_page cs_validate_page
 virtual ioregistry_get_property _ZNK15IORegistryEntry11getPropertyEPKc
 virtual osobject_retain _ZNK8OSObject6retainEv
 virtual osobject_free _ZN8OSObject4freeEv
+hook io_service_copy_existing_services _ZN9IOService20copyExistingServicesEP12OSDictionaryjj io_service_copy_existing_services
+# kext-hook format: kext-hook <rust_name> <mangled> <sig_id> <kext_bundle_id>
+kext-hook ioframebuffer_initfb __ZN13IOFramebuffer6initFBEv ioframebuffer_initfb com.apple.iokit.IOGraphicsFamily

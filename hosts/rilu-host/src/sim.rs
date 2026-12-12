@@ -706,6 +706,18 @@ impl HostBackend for Sim {
         Err(Status::UNSUPPORTED)
     }
 
+    fn hook_create_in_kext(
+        &self,
+        _token: u32,
+        _kext: KextId,
+        _kext_hook_id: u32,
+        _callback: usize,
+        _arg: usize,
+    ) -> Result<u32, Status> {
+        // No kext images/trampolines in the simulator.
+        Err(Status::UNSUPPORTED)
+    }
+
     fn hook_create(
         &self,
         _token: u32,
