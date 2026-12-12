@@ -104,3 +104,17 @@ jobs:
           else
             echo "no release tag yet; semver baseline check starts at first release"
           fi
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rilu
+        with:
+          toolchains: "1.100.1"
+      - name: Install pinned mdbook 0.4.40
+        run: cargo install mdbook --version 0.4.40 --locked
+      - name: Build docs book
+        run: mdbook build docs
