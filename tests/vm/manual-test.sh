@@ -41,7 +41,7 @@ set -- qemu-system-x86_64 \
     -cdrom "$RECOVERY_ISO" \
     -netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
     -device virtio-rng-pci \
-    -audiodev none,id=snd0 -device intel-hda,id=hda0,audiodev=snd0 -device hda-duplex,bus=hda0.0,audiodev=snd0 \
+    -audiodev none,id=snd0 -device intel-hda,id=hda0 -device hda-duplex,bus=hda0.0,audiodev=snd0 \
     -device isa-applesmc,osk="$APPLESMC_OSK" \
     -display none \
     -no-reboot \
