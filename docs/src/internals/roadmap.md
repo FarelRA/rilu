@@ -330,7 +330,10 @@ Real plugins, typed hooks, and a stable ABI line.
       Graphics subset (2026-12-12): WhateverGreen `agdpmod` lookup
       patches (`examples/rilu-plugin-whatevergreen`, ABI 1.4 lookup
       primitive; guest `WEG-AGDP-PATCHED` under `agdpmod=pikera`,
-      `WEG-AGDP-SKIP` otherwise). Device-write mechanism
+      `WEG-AGDP-SKIP` otherwise) and route hooks (ABI 1.6
+      kext-scoped registry: `IOFramebuffer::initFB` +
+      `copyExistingServices` count-and-call-original subsets,
+      guest-fired). Device-write mechanism
       (2026-12-13): ABI 1.5 `set_property` (Data/Str/Number/Bool)
       guest-proven by framebuffer injection round-trip
       (`WEG-FB-VERIFIED` on the PCI0 entry); AppleALC `layout-id`

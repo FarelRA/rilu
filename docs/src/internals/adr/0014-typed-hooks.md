@@ -49,6 +49,15 @@ preconditions, in this order:
    (`PLUGIN-HOOK-ARMED`/`HOOK-FIRED`, full run green). Text quiesce is
    the Lilu-pattern local interrupt disable, not `mp_cpus_call`
    (guest-hung at registration; see murky section header).
+   **Kext-scope extension (2026-12-12, ABI 1.6):** the manifest gains
+   a `kext-hook` kind ((kext identifier, mangled symbol) pairs,
+   runtime-resolved from the delivered kext's own symtab with
+   identifier binding); `HookApiV1::create_in_kext` creates hooks
+   inside delivered kexts. Guest-proven targets:
+   `IOFramebuffer::initFB` in IOGraphicsFamily (WhateverGreen
+   `wrapFramebufferInit` route subset, `HOOKFBINIT-FIRED`) and kernel
+   `IOService::copyExistingServices` (WhateverGreen wrap subset,
+   `HOOKCES-FIRED`).
 
 Safety envelope: hooks are journaled like patches (owner, generation,
 description), removable only via the same revert paths, refuse-unload
