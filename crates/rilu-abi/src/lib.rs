@@ -720,12 +720,12 @@ pub struct PatchApiV1 {
     pub revert: Option<unsafe extern "C" fn(u32, u32) -> Status>,
     /// Revert all of the plugin's patches in reverse order.
     pub revert_all: Option<unsafe extern "C" fn(u32) -> Status>,
-    /// Find the first occurrence of `find` in a delivered kext's
-    /// loaded image and replace it with `repl` (equal lengths,
-    /// journaled like any byte patch; Lilu `applyLookupPatch`
-    /// equivalent, @since 1.4 for the `WhateverGreen` migration).
+    /// Replace occurrences of `find` in a delivered kext's loaded
+    /// image with equal-length `repl` (journaled like any byte
+    /// patch; Lilu `applyLookupPatch` equivalent, @since 1.4).
+    /// `count` caps replacements (`0` = all, hard cap 64);
     /// `kext` is the stable id from a delivered `KextInfo`.
-    pub lookup: Option<unsafe extern "C" fn(u32, u64, SliceRef<u8>, SliceRef<u8>) -> Status>,
+    pub lookup: Option<unsafe extern "C" fn(u32, u64, SliceRef<u8>, SliceRef<u8>, u32) -> Status>,
 }
 
 /// Kext sub-table (size 32, @since 1.0). Only declared dependencies visible.
