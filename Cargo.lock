@@ -247,6 +247,7 @@ dependencies = [
  "rilu-abi",
  "rilu-murky",
  "rilu-plugin",
+ "rilu-pristine",
 ]
 
 [[package]]

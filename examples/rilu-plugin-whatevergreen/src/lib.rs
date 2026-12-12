@@ -189,8 +189,10 @@ impl Plugin for WhateverGreen {
         if kext.identifier() == IOGRAPHICS_ID {
             // initFB route subset (kext scope): count-and-call-original.
             if self.fbinit_hook.is_none() {
+                let packed_arg = usize::try_from(ctx.token()).unwrap_or(0)
+                    | ((usize::try_from(self.gfxrst()).unwrap_or(0)) << 32);
                 let armed = ctx
-                    .hook_ioframebuffer_initfb(kext.id(), fbinit_cb, 0)
+                    .hook_ioframebuffer_initfb(kext.id(), fbinit_cb, packed_arg)
                     .and_then(|handle| {
                         ctx.hook_enable(handle).map(|()| {
                             self.fbinit_hook = Some(handle);
@@ -261,15 +263,9 @@ impl Plugin for WhateverGreen {
             }
             Err(_) => ctx.log_info("WEG-FB-FAIL"),
         }
-        // -gfxrst COPY capture (phase 1): host snapshots the boot
-        // console framebuffer; copy-back is a later phase (needs
-        // the fVramMap member offset, not yet measured).
-        if self.gfxrst() == 2 {
-            match ctx.fb_capture() {
-                Ok(_) => ctx.log_info("WEG-GFXRST-CAPTURED"),
-                Err(_) => ctx.log_info("WEG-GFXRST-FAIL"),
-            }
-        } else {
+        // -gfxrst capture/copy-back runs shim-side inside the
+        // initFB hook (packed arg); here we only mark the skip path.
+        if self.gfxrst() != 2 {
             ctx.log_info("WEG-GFXRST-SKIP");
         }
         Ok(())

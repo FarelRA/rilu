@@ -469,6 +469,9 @@ pub type IoFramebufferInitFbOrig<'a> = &'a dyn Fn() -> i32;
 /// Typed `IOFramebuffer::initFB` hook callback: receives the
 /// call-original handle and the framebuffer `this` pointer;
 /// returns the `IOReturn` handed back to the caller.
+/// Shim convention: `arg` packs `token | mode << 32` (mode =
+/// `-gfxrst` value) so the shim can capture/copy the boot console
+/// framebuffer around the callback; authors treat `arg` as opaque.
 pub type IoFramebufferInitFbCallback =
     fn(arg: usize, orig: IoFramebufferInitFbOrig<'_>, this: usize) -> i32;
 
