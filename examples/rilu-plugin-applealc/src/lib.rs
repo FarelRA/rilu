@@ -21,10 +21,16 @@
 //! - Pin-config/headphone/resource-table patching and the
 //!   userspace `AppleALC` helper + `ALCUserClient` are not
 //!   ported (M3b user-patcher territory).
-//! - In the QEMU VM the codec is virtual; `AppleHDA` (audio
-//!   engine) may not load without a matching codec, so only the
-//!   controller erasure is harness-required (see crate docs in
-//!   `tests/vm/manual-test.sh`).
+//! - Live erasure is not guest-proven in the QEMU recovery VM:
+//!   `AppleHDAController` never enumerates there (guest-proven:
+//!   no HDA-family kext in the poll enumeration and no
+//!   registry-visible HDEF device even with an `intel-hda`
+//!   device attached; macOS 26 also dropped `AppleHDA.kext`).
+//!   The multi-occurrence scan is host-tested (pristine
+//!   `find_all_subslice`) and the single-occurrence lookup path
+//!   is guest-proven by `WhateverGreen`; treat live erasure as
+//!   hardware-parity until a VM with a loading HDA controller
+//!   proves it (harness does not require ALC markers).
 //!
 //! This crate is pristine safe Rust: `#![forbid(unsafe_code)]`,
 //! depends only on `rilu-plugin`. Entry code lives in the

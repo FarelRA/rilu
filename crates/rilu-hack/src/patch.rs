@@ -234,26 +234,7 @@ pub fn lookup_patch(
     KernelMemory.read_bytes(base, &mut image)?;
     // Collect occurrence offsets on the snapshot, then apply in
     // order (each apply re-checks expected bytes at write time).
-    // `count == 0` means all occurrences; hard cap 64 applies.
-    let mut offsets: alloc::vec::Vec<usize, KernelAlloc> = alloc::vec::Vec::new_in(KernelAlloc);
-    let mut from = 0usize;
-    while count == 0 || u32::try_from(offsets.len()).unwrap_or(u32::MAX) < count {
-        if offsets.len() >= 64 {
-            break;
-        }
-        let Some(found_at) =
-            rilu_pristine::journal::find_subslice(image.get(from..).unwrap_or(&[]), find)
-        else {
-            break;
-        };
-        let Some(at) = from.checked_add(found_at) else {
-            break;
-        };
-        offsets.try_reserve(1).map_err(|_| Status::NO_MEMORY)?;
-        offsets.push(at);
-        let Some(next) = at.checked_add(1) else { break };
-        from = next;
-    }
+    let offsets = rilu_pristine::journal::find_all_subslice(&image, find, count, KernelAlloc)?;
     if offsets.is_empty() {
         return Err(Status::NOT_FOUND);
     }

@@ -552,6 +552,42 @@ pub fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
+/// All occurrence offsets of `needle` in `haystack` (advance by
+/// one byte per hit, so overlapping matches are included), up to
+/// `count` entries (`0` = all) and a hard cap of 64. Empty result
+/// means absent. Fallible allocation only.
+///
+/// # Errors
+/// `NO_MEMORY` when the offset vector cannot grow.
+pub fn find_all_subslice<A: Allocator>(
+    haystack: &[u8],
+    needle: &[u8],
+    count: u32,
+    alloc: A,
+) -> Result<alloc::vec::Vec<usize, A>, Status> {
+    let mut offsets: alloc::vec::Vec<usize, A> = alloc::vec::Vec::new_in(alloc);
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return Ok(offsets);
+    }
+    let mut from = 0usize;
+    while count == 0 || u32::try_from(offsets.len()).unwrap_or(u32::MAX) < count {
+        if offsets.len() >= 64 {
+            break;
+        }
+        let Some(found_at) = find_subslice(haystack.get(from..).unwrap_or(&[]), needle) else {
+            break;
+        };
+        let Some(at) = from.checked_add(found_at) else {
+            break;
+        };
+        offsets.try_reserve(1).map_err(|_| Status::NO_MEMORY)?;
+        offsets.push(at);
+        let Some(next) = at.checked_add(1) else { break };
+        from = next;
+    }
+    Ok(offsets)
+}
+
 #[cfg(test)]
 mod tests {
     // Test-only mock memory may index under checked test assertions.
@@ -641,6 +677,20 @@ mod tests {
         );
         // Match at the very end of the haystack.
         assert_eq!(find_subslice(b"xyzboard-ix\0", b"board-ix\0"), Some(3));
+    }
+
+    #[test]
+    fn find_all_subslice_cases() {
+        let all = find_all_subslice(b"Sound as xx Sound as", b"Sound as", 0, Global).ok();
+        assert_eq!(all, Some(alloc::vec![0, 12]));
+        let capped = find_all_subslice(b"aaaa", b"aa", 2, Global).ok();
+        assert_eq!(capped, Some(alloc::vec![0, 1]));
+        let overlaps = find_all_subslice(b"aaaa", b"aa", 0, Global).ok();
+        assert_eq!(overlaps, Some(alloc::vec![0, 1, 2]));
+        let none = find_all_subslice(b"abc", b"z", 0, Global).ok();
+        assert_eq!(none, Some(alloc::vec![]));
+        let empty_needle = find_all_subslice(b"abc", b"", 0, Global).ok();
+        assert_eq!(empty_needle, Some(alloc::vec![]));
     }
 
     #[test]
