@@ -28,7 +28,7 @@
 //!   device attached; macOS 26 also dropped `AppleHDA.kext`).
 //!   The multi-occurrence scan is host-tested (pristine
 //!   `find_all_subslice`) and the single-occurrence lookup path
-//!   is guest-proven by WhateverGreen; treat live erasure as
+//!   is guest-proven by `WhateverGreen`; treat live erasure as
 //!   hardware-parity until a VM with a loading HDA controller
 //!   proves it (harness does not require ALC markers).
 //!
