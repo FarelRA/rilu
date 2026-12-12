@@ -32,7 +32,9 @@ pub use rilu_abi::{
     AbiVersion, HostApiV1, KextInfoV1, KmodInfo, PatchRequestV1, PluginCallbacksV1,
     PluginDescriptorV1, Status, StrRef,
 };
-use rilu_plugin::{Context, HostBackend, KextId, Patch, PatchId, Plugin, PluginMeta, SymbolId};
+use rilu_plugin::{
+    Context, DeviceValue, HostBackend, KextId, Patch, PatchId, Plugin, PluginMeta, SymbolId,
+};
 
 /// Global allocator instantiated by the generated glue crate.
 #[derive(Debug, Clone, Copy)]
