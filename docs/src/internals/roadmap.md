@@ -267,7 +267,9 @@ A release candidate that is reproducible, audited, documented, and green on the 
 - [x] Fault injection coverage: alloc/symbol/patch/kext (+ user-patch `UNSUPPORTED` paths).
 - [x] Performance budgets and benchmarks.
 - [x] Reproducibility double-build, SBOM, attestations.
-- [x] Signing/notarization job (gated).
+- [ ] Signing/notarization job (credentials-gated; the pipeline is
+      intentionally unsigned-only today — `xtask package` never signs,
+      no signing job exists in `release.yml`; see testing-and-ci §12).
 - [x] Release workflow, changelog, migration guide, docs book.
 - [x] Security review of every capability and the unload policy.
 - [x] VM matrix 12/13/14/15/26. (Guest-proven per leg: full serial-marker
@@ -289,6 +291,10 @@ credentials-gated.
 - Two builds from the same tag are byte-identical.
 - Every failure path returns a `Status`; no injected fault panics.
 - The docs book builds and the ABI reference is generated.
+      (2026-12-13 audit: `SUMMARY.md` was missing and no CI job built
+      the book; both fixed — `mdbook build docs` green locally and in
+      the `docs` CI job; ABI reference is the committed `abi.md` plus
+      the generated snapshot/oracle checked by `abi-check`.)
 - A second engineer can build and audit a plugin from the handbook.
 
 ### Risks retired
