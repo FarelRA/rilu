@@ -681,20 +681,16 @@ mod tests {
 
     #[test]
     fn find_all_subslice_cases() {
-        let all = find_all_subslice(b"Sound as xx Sound as", b"Sound as", 0, Global)
-            .unwrap_or_else(|_| panic!("alloc"));
-        assert_eq!(all, alloc::vec![0, 12]);
-        let capped =
-            find_all_subslice(b"aaaa", b"aa", 2, Global).unwrap_or_else(|_| panic!("alloc"));
-        assert_eq!(capped, alloc::vec![0, 1]);
-        let overlaps =
-            find_all_subslice(b"aaaa", b"aa", 0, Global).unwrap_or_else(|_| panic!("alloc"));
-        assert_eq!(overlaps, alloc::vec![0, 1, 2]);
-        let none = find_all_subslice(b"abc", b"z", 0, Global).unwrap_or_else(|_| panic!("alloc"));
-        assert!(none.is_empty());
-        let empty_needle =
-            find_all_subslice(b"abc", b"", 0, Global).unwrap_or_else(|_| panic!("alloc"));
-        assert!(empty_needle.is_empty());
+        let all = find_all_subslice(b"Sound as xx Sound as", b"Sound as", 0, Global).ok();
+        assert_eq!(all, Some(alloc::vec![0, 12]));
+        let capped = find_all_subslice(b"aaaa", b"aa", 2, Global).ok();
+        assert_eq!(capped, Some(alloc::vec![0, 1]));
+        let overlaps = find_all_subslice(b"aaaa", b"aa", 0, Global).ok();
+        assert_eq!(overlaps, Some(alloc::vec![0, 1, 2]));
+        let none = find_all_subslice(b"abc", b"z", 0, Global).ok();
+        assert_eq!(none, Some(alloc::vec![]));
+        let empty_needle = find_all_subslice(b"abc", b"", 0, Global).ok();
+        assert_eq!(empty_needle, Some(alloc::vec![]));
     }
 
     #[test]
