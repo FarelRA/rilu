@@ -151,6 +151,12 @@ grep -qx "WEG-FB-VERIFIED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # Any ALC-LAYOUT outcome proves the attempt executed; INJECTED
 # additionally proves the write (env-dependent, see crate header).
 grep -qE "ALC-LAYOUT-(INJECTED|NOTFOUND|FAIL)" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# Kext-scoped + kernel typed hooks (WhateverGreen routes):
+# both armed; at least the initFB fire is required (CES fire is
+# environment-dependent driver-matching traffic).
+grep -qx "WEG-FBINIT-ARMED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+grep -qx "WEG-CES-ARMED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+grep -q "HOOKFBINIT-FIRED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # AppleALC eraseRedundantLogs: NOT harness-required in this VM.
 # The recovery environment never enumerates AppleHDAController
 # (guest-proven: no HDA kext in enumeration and no registry-visible
