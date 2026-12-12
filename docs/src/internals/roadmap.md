@@ -316,8 +316,14 @@ Real plugins, typed hooks, and a stable ABI line.
       hook with path-gated find/replace; ABI 1.3 `vnode_path` helper;
       guest markers `REV-ARMED`/`HOOKPAGE-FIRED`/`REV-SELFTEST-OK`).
       The kauth exec policy, NVRAM fallbacks, CPUID brand derivation,
-      and asset/sbvmm/f16c routing remain unported (documented deltas);
-      the graphics/audio slot is still open.
+      and asset/sbvmm/f16c routing remain unported (documented deltas).
+      Graphics subset (2026-12-12): WhateverGreen `agdpmod` lookup
+      patches (`examples/rilu-plugin-whatevergreen`, ABI 1.4 lookup
+      primitive; guest `WEG-AGDP-PATCHED` under `agdpmod=pikera`,
+      `WEG-AGDP-SKIP` otherwise). The rest of WhateverGreen/AppleALC
+      needs device-property writes, kext-function hooks, and
+      EDID/codec subsystems (documented deltas in the crate header);
+      the audio slot is still open.
 - [x] Typed hook API for a curated set of kernel functions (ADR-0014):
       exec-memory spike, curated registry, and ABI 1.2 `HookApiV1` all
       guest-proven (see ADR-0014 statuses). ABI 1.1 user-patcher
