@@ -23,9 +23,11 @@
 //!   ported (M3b user-patcher territory).
 //! - Live erasure is not guest-proven in the QEMU recovery VM:
 //!   `AppleHDAController` never enumerates there (guest-proven:
-//!   no HDA-family kext in the poll enumeration and no
-//!   registry-visible HDEF device even with an `intel-hda`
-//!   device attached; macOS 26 also dropped `AppleHDA.kext`).
+//!   no HDA-family kext in the poll enumeration even with an
+//!   `intel-hda` device attached; the HDEF entry itself resolves
+//!   in the registry but refuses `setProperty` writes in this VM
+//!   — `ALC-LAYOUT-FAIL` on every plane spelling; macOS 26 also
+//!   dropped `AppleHDA.kext`).
 //!   The multi-occurrence scan is host-tested (pristine
 //!   `find_all_subslice`) and the single-occurrence lookup path
 //!   is guest-proven by `WhateverGreen`; treat live erasure as
@@ -126,42 +128,6 @@ impl Plugin for AppleALC {
         // expected VM outcome is ALC-LAYOUT-NOTFOUND; INJECTED
         // proves the write on any VM where HDEF enumerates.
         let mut outcome = "ALC-LAYOUT-NOTFOUND";
-        // DIAG: per-candidate outcome markers (C0/C1/C2 x NF/IO/OK).
-        for (idx, path) in [
-            "IOService:/AppleACPIPlatformExpert/PCI0/HDEF@1f,3",
-            "/AppleACPIPlatformExpert/PCI0/HDEF@1f,3",
-            "IODeviceTree:/AppleACPIPlatformExpert/PCI0/HDEF@1f,3",
-        ]
-        .iter()
-        .enumerate()
-        {
-            let st = ctx.device_set_property(path, "layout-id", DeviceValue::Number(1));
-            match (idx, st) {
-                (0, Err(Status::NOT_FOUND)) => ctx.log_info("ALC-LAY-C0-NF"),
-                (0, Err(_)) => ctx.log_info("ALC-LAY-C0-ERR"),
-                (0, Ok(())) => ctx.log_info("ALC-LAY-C0-OK"),
-                (1, Err(Status::NOT_FOUND)) => ctx.log_info("ALC-LAY-C1-NF"),
-                (1, Err(_)) => ctx.log_info("ALC-LAY-C1-ERR"),
-                (1, Ok(())) => ctx.log_info("ALC-LAY-C1-OK"),
-                (2, Err(Status::NOT_FOUND)) => ctx.log_info("ALC-LAY-C2-NF"),
-                (2, Err(_)) => ctx.log_info("ALC-LAY-C2-ERR"),
-                (_, Ok(())) => ctx.log_info("ALC-LAY-C2-OK"),
-                _ => {}
-            }
-            match st {
-                Ok(()) => {
-                    outcome = "ALC-LAYOUT-INJECTED";
-                    break;
-                }
-                Err(Status::NOT_FOUND) => {}
-                Err(_) => {
-                    outcome = "ALC-LAYOUT-FAIL";
-                }
-            }
-        }
-        ctx.log_info(outcome);
-        return Ok(());
-        #[allow(unreachable_code)]
         for path in [
             "IOService:/AppleACPIPlatformExpert/PCI0/HDEF@1f,3",
             "/AppleACPIPlatformExpert/PCI0/HDEF@1f,3",
