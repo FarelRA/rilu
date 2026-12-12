@@ -508,8 +508,14 @@ but they do block tool releases.
 - That the kext is free of logic bugs. Only VM scenarios and review can.
 - That a plugin's patch is semantically correct for every macOS build. UUID/version gates
   and user reports help; they do not prove it.
-- That signing/notarization will succeed without the right Apple account. The pipeline
-  supports it, but the credentials are external.
+- That signing/notarization will succeed without the right Apple account. The
+  release workflow implements the signing job gated on five repository secrets
+  (`MACOS_CERT_P12` base64 Developer ID .p12, `MACOS_CERT_PASSWORD`,
+  `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`,
+  `APP_STORE_CONNECT_API_KEY` base64 .p8): import cert → codesign (hardened
+  runtime + timestamp) → notarytool submit → stapler staple/validate, all
+  after the unsigned double-build reproducibility assert. Without the secrets
+  the job skips cleanly and the release stays explicitly unsigned.
 - That the self-hosted rig is available. It is a single point of failure; the plan includes
   a local QEMU fallback and a `macos-15-intel` runner for structural builds.
 

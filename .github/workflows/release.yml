@@ -16,6 +16,12 @@ permissions:
 jobs:
   build:
     runs-on: ${{ vars.KEXT_RUNNER || 'macos-26-intel' }}
+    # Signing secrets (all five required; absent => unsigned path):
+    #   MACOS_CERT_P12            base64 Developer ID Application .p12
+    #   MACOS_CERT_PASSWORD       .p12 password
+    #   APP_STORE_CONNECT_API_KEY_ID / _ISSUER_ID / _API_KEY (base64 .p8)
+    env:
+      HAS_SIGNING_SECRETS: ${{ secrets.MACOS_CERT_P12 != '' && secrets.APP_STORE_CONNECT_API_KEY_ID != '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -40,9 +46,47 @@ jobs:
           cargo +1.100.1 run -p xtask -- cpp-check
       - name: Plugin example build + audit
         run: cargo +1.100.1 run -p xtask -- plugin build
-      - name: Package unsigned + SBOM + checksums
+      - name: Import signing certificate (secret-gated)
+        if: env.HAS_SIGNING_SECRETS == 'true'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
         run: |
-          cargo +1.100.1 run -p xtask -- package --unsigned
+          echo "$MACOS_CERT_P12" | base64 -d > /tmp/cert.p12
+          security create-keychain -p ci-signing /tmp/build.keychain
+          security default-keychain -s /tmp/build.keychain
+          security unlock-keychain -p ci-signing /tmp/build.keychain
+          security set-keychain-settings -t 3600 -u /tmp/build.keychain
+          security import /tmp/cert.p12 -k /tmp/build.keychain -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tools:,apple: -s -k ci-signing /tmp/build.keychain
+          rm -f /tmp/cert.p12
+      - name: Sign + notarize + staple kext (secret-gated)
+        if: env.HAS_SIGNING_SECRETS == 'true'
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+        run: |
+          IDENTITY=$(security find-identity -v -p codesigning | grep "Developer ID Application" | head -n 1 | awk '{print $2}')
+          test -n "$IDENTITY"
+          codesign --force --timestamp --options runtime --sign "$IDENTITY" dist/Rilu.kext
+          codesign --verify --strict dist/Rilu.kext
+          echo "$APP_STORE_CONNECT_API_KEY" | base64 -d > /tmp/AuthKey.p8
+          ditto -c -k --keepParent dist/Rilu.kext /tmp/Rilu.zip
+          xcrun notarytool submit /tmp/Rilu.zip --key /tmp/AuthKey.p8 --key-id "$APP_STORE_CONNECT_API_KEY_ID" --issuer "$APP_STORE_CONNECT_ISSUER_ID" --wait
+          xcrun stapler staple dist/Rilu.kext
+          xcrun stapler validate dist/Rilu.kext
+          rm -f /tmp/AuthKey.p8 /tmp/Rilu.zip
+      - name: Delete signing keychain
+        if: always() && env.HAS_SIGNING_SECRETS == 'true'
+        run: security delete-keychain /tmp/build.keychain || true
+      - name: Package + SBOM + checksums (signed when secrets present)
+        run: |
+          if [ "$HAS_SIGNING_SECRETS" = "true" ]; then
+            cargo +1.100.1 run -p xtask -- package
+          else
+            cargo +1.100.1 run -p xtask -- package --unsigned
+          fi
           cargo +1.100.1 metadata --format-version 1 --locked > dist/package/cargo-metadata.json
           (cd dist/package && shasum -a 256 Rilu.kext/Contents/MacOS/Rilu > SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

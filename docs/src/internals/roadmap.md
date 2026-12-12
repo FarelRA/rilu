@@ -267,9 +267,10 @@ A release candidate that is reproducible, audited, documented, and green on the 
 - [x] Fault injection coverage: alloc/symbol/patch/kext (+ user-patch `UNSUPPORTED` paths).
 - [x] Performance budgets and benchmarks.
 - [x] Reproducibility double-build, SBOM, attestations.
-- [ ] Signing/notarization job (credentials-gated; the pipeline is
-      intentionally unsigned-only today — `xtask package` never signs,
-      no signing job exists in `release.yml`; see testing-and-ci §12).
+- [x] Signing/notarization job (secret-gated in `release.yml`: import
+      Developer ID cert → codesign → notarytool → staple, after the
+      unsigned double-build assert; skips cleanly without the five
+      secrets named in testing-and-ci §12; credentials pending).
 - [x] Release workflow, changelog, migration guide, docs book.
 - [x] Security review of every capability and the unload policy.
 - [x] VM matrix 12/13/14/15/26. (Guest-proven per leg: full serial-marker
