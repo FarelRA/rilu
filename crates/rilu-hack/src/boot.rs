@@ -438,6 +438,13 @@ pub fn poll_kexts() {
     else {
         return;
     };
+    // DIAG: witness any HDA-family kext in the enumeration.
+    for info in &enumerated {
+        if info.identifier.windows(3).any(|w| w == b"HDA") {
+            rilu_murky::serial_write(b"RILU-HDA-SEEN\n");
+            break;
+        }
+    }
     let (fresh, gone) = with_host(|state: &mut HostState| apply_enumeration(state, enumerated));
     for info in &fresh {
         crate::registry::notify_kext_loaded(info);
