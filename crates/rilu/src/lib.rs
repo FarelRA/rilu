@@ -540,6 +540,20 @@ unsafe extern "C" fn device_set_property(
     }
 }
 
+unsafe extern "C" fn device_fb_capture(token: u32, out_len: *mut u64) -> Status {
+    if out_len.is_null() {
+        return Status::INVALID_ARGUMENT;
+    }
+    match rilu_hack::services::fb_capture(token) {
+        Ok(len) => {
+            // SAFETY: out_len checked non-null above; caller-provided storage.
+            unsafe { *out_len = len };
+            Status::OK
+        }
+        Err(e) => e,
+    }
+}
+
 unsafe extern "C" fn efi_get_variable(
     token: u32,
     name: StrRef,
@@ -699,10 +713,11 @@ pub static USER_API: rilu_abi::UserApiV1 = rilu_abi::UserApiV1 {
 };
 /// Device sub-table.
 pub static DEVICE_API: rilu_abi::DeviceApiV1 = rilu_abi::DeviceApiV1 {
-    size: 24,
+    size: 32,
     abi: RILU_ABI_VERSION_CONST,
     get_property: Some(device_get_property),
     set_property: Some(device_set_property),
+    fb_capture: Some(device_fb_capture),
 };
 /// EFI sub-table.
 pub static EFI_API: rilu_abi::EfiApiV1 = rilu_abi::EfiApiV1 {

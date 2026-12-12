@@ -32,8 +32,10 @@
 //! - `detect`/`ignore`/`cfgmap` modes are not ported (`cfgmap`
 //!   panics in the original on modern macOS anyway).
 //! - Route subset (ABI 1.6): `IOFramebuffer::initFB` hooked with
-//!   count-and-call-original semantics (the `-gfxrst` copy/zerofill
-//!   behavior of `wrapFramebufferInit` is not ported) and
+//!   count-and-call-original semantics, plus `-gfxrst` COPY console
+//!   capture into host storage at Phase B (phase 1; copy-back after
+//!   `initFB` needs the `fVramMap` member offset, not yet measured,
+//!   and ZEROFILL is unported) and
 //!   `IOService::copyExistingServices` hooked count-and-call-
 //!   original (the GPU-service filtering of
 //!   `wrapCopyExistingServices` is not ported).
@@ -187,13 +189,8 @@ impl Plugin for WhateverGreen {
         if kext.identifier() == IOGRAPHICS_ID {
             // initFB route subset (kext scope): count-and-call-original.
             if self.fbinit_hook.is_none() {
-                if self.gfxrst() != 2 {
-                    ctx.log_info("WEG-GFXRST-SKIP");
-                }
-                let packed_arg = usize::try_from(ctx.token()).unwrap_or(0)
-                    | ((usize::try_from(self.gfxrst()).unwrap_or(0)) << 32);
                 let armed = ctx
-                    .hook_ioframebuffer_initfb(kext.id(), fbinit_cb, packed_arg)
+                    .hook_ioframebuffer_initfb(kext.id(), fbinit_cb, 0)
                     .and_then(|handle| {
                         ctx.hook_enable(handle).map(|()| {
                             self.fbinit_hook = Some(handle);
@@ -263,6 +260,17 @@ impl Plugin for WhateverGreen {
                 }
             }
             Err(_) => ctx.log_info("WEG-FB-FAIL"),
+        }
+        // -gfxrst COPY capture (phase 1): host snapshots the boot
+        // console framebuffer; copy-back is a later phase (needs
+        // the fVramMap member offset, not yet measured).
+        if self.gfxrst() == 2 {
+            match ctx.fb_capture() {
+                Ok(_) => ctx.log_info("WEG-GFXRST-CAPTURED"),
+                Err(_) => ctx.log_info("WEG-GFXRST-FAIL"),
+            }
+        } else {
+            ctx.log_info("WEG-GFXRST-SKIP");
         }
         Ok(())
     }

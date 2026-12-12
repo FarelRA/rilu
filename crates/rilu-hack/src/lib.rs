@@ -64,6 +64,9 @@ pub struct HostState {
     pub next_hook: u32,
     /// Kernel slide (`header_addr` - linked `__TEXT` vmaddr).
     pub slide: u64,
+    /// Saved boot-console framebuffer copy (`-gfxrst` capture,
+    /// ABI 1.7; empty until `services::fb_capture` runs).
+    pub fb_saved: Vec<u8, KernelAlloc>,
 }
 
 impl HostState {
@@ -80,6 +83,7 @@ impl HostState {
             symbol_handles: Vec::new_in(KernelAlloc),
             next_handle: 0,
             hooks: Vec::new_in(KernelAlloc),
+            fb_saved: Vec::new_in(KernelAlloc),
             next_hook: 0,
             slide: 0,
         }
