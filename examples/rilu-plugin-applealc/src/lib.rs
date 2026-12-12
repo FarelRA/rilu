@@ -52,8 +52,9 @@ const LOG_COUNT_CONTROLLER: u32 = 3;
 const LOG_COUNT_HDA: u32 = 2;
 
 /// `AppleALC` plugin state.
+#[allow(non_camel_case_types)] // acronym name mirrors the original product
 #[derive(Debug, Default)]
-pub struct AppleAlc {
+pub struct AppleALC {
     erased_controller: bool,
     erased_hda: bool,
 }
@@ -73,7 +74,7 @@ pub struct AppleAlc {
     run_modes = "normal,recovery",
     disable_args = ["-alcoff"],
 )]
-impl Plugin for AppleAlc {
+impl Plugin for AppleALC {
     fn init(_ctx: &Context<'_>) -> Result<Self> {
         Ok(Self::default())
     }
