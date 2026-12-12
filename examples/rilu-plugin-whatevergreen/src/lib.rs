@@ -112,6 +112,9 @@ impl WhateverGreen {
     fn vit_done(&self) -> bool {
         self.mode & 8 != 0
     }
+    fn gfxrst(&self) -> u32 {
+        u32::from((self.mode >> 4) & 3)
+    }
 }
 
 #[rilu_plugin(
@@ -144,6 +147,19 @@ impl Plugin for WhateverGreen {
         if contains(value, b"vit9696") {
             mode |= 2;
         }
+        // gfxrst numeric boot arg (2 = COPY capture+restore phase 1
+        // in shim; 3 = ZEROFILL reserved; 0/1/other = off). Numeric
+        // boot args arrive as u64 little-endian from the backend.
+        let mut nbuf = [0u8; 8];
+        let gfxrst = match ctx.boot_arg("gfxrst", &mut nbuf) {
+            Ok(n) if n >= 4 => u32::from_le_bytes(
+                nbuf.get(..4)
+                    .and_then(|b| b.try_into().ok())
+                    .unwrap_or([0; 4]),
+            ),
+            _ => 0,
+        };
+        mode |= u8::try_from(gfxrst.min(3)).unwrap_or(0) << 4;
         Ok(Self {
             mode,
             fbinit_hook: None,
@@ -171,8 +187,13 @@ impl Plugin for WhateverGreen {
         if kext.identifier() == IOGRAPHICS_ID {
             // initFB route subset (kext scope): count-and-call-original.
             if self.fbinit_hook.is_none() {
+                if self.gfxrst() != 2 {
+                    ctx.log_info("WEG-GFXRST-SKIP");
+                }
+                let packed_arg = usize::try_from(ctx.token()).unwrap_or(0)
+                    | ((usize::try_from(self.gfxrst()).unwrap_or(0)) << 32);
                 let armed = ctx
-                    .hook_ioframebuffer_initfb(kext.id(), fbinit_cb, 0)
+                    .hook_ioframebuffer_initfb(kext.id(), fbinit_cb, packed_arg)
                     .and_then(|handle| {
                         ctx.hook_enable(handle).map(|()| {
                             self.fbinit_hook = Some(handle);
