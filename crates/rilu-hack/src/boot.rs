@@ -205,42 +205,6 @@ pub fn phase_a(mem: KernelMemory) -> Result<(), Status> {
         rilu_murky::serial_write(b"RILU-VNPATH-MISS\n");
         rilu_murky::log_str(1, "rilu: _vn_getpath missing in kernel symtab");
     }
-    // DIAG (-gfxrst scoping): dump the first 96 bytes of the kernel
-    // `_vinfo` (console vc_info) so its field layout can be measured
-    // from guest evidence before any capture design relies on it.
-    match table.resolve(&img, &["_vinfo"]) {
-        Ok(sym) => {
-            let mut dump = [0u8; 96];
-            match mem.read_bytes(sym.addr, &mut dump) {
-                Ok(()) => {
-                    rilu_murky::serial_write(b"RILU-VINFO-DUMP ");
-                    for b in &dump {
-                        let hi = b >> 4;
-                        let lo = b & 0xF;
-                        let mut pair = [b'0'; 2];
-                        if let Some(slot) = pair.first_mut() {
-                            *slot = if hi < 10 {
-                                b'0'.saturating_add(hi)
-                            } else {
-                                b'a'.saturating_add(hi.saturating_sub(10))
-                            };
-                        }
-                        if let Some(slot) = pair.get_mut(1) {
-                            *slot = if lo < 10 {
-                                b'0'.saturating_add(lo)
-                            } else {
-                                b'a'.saturating_add(lo.saturating_sub(10))
-                            };
-                        }
-                        rilu_murky::serial_write(&pair);
-                    }
-                    rilu_murky::serial_write(b"\n");
-                }
-                Err(_) => rilu_murky::serial_write(b"RILU-VINFO-READFAIL\n"),
-            }
-        }
-        Err(_) => rilu_murky::serial_write(b"RILU-VINFO-MISS\n"),
-    }
     if phasea_limit() <= 2 {
         rilu_murky::log_str(2, "rilu: phase A limited (no kext enumeration)");
         with_host(|state: &mut HostState| {

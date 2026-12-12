@@ -14,6 +14,7 @@ path = "src/lib.rs"
 rilu-abi = { path = "../rilu-abi" }
 rilu-murky = { path = "../rilu-murky" }
 rilu-plugin = { path = "../rilu-plugin" }
+rilu-pristine = { path = "../rilu-pristine" }
 
 [features]
 default = []

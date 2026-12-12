@@ -152,6 +152,13 @@ fi
 # Device-property write round-trip (WhateverGreen framebuffer
 # injection mechanism) + AppleALC layout-id attempt outcome.
 grep -qx "WEG-FB-VERIFIED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# -gfxrst COPY capture (shim-side console snapshot at initFB):
+# required only under gfxrst=2, skip marker otherwise.
+if [[ "${RILU_BOOTARGS_EXTRA:-}" == *"gfxrst=2"* ]]; then
+    grep -qx "WEG-GFXRST-CAPTURED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+else
+    grep -qx "WEG-GFXRST-SKIP" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+fi
 # Any ALC-LAYOUT outcome proves the attempt executed; INJECTED
 # additionally proves the write (env-dependent, see crate header).
 grep -qE "ALC-LAYOUT-(INJECTED|NOTFOUND|FAIL)" "$WORKDIR/serial.log" 2>/dev/null || proof=0
