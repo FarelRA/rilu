@@ -167,7 +167,12 @@ grep -qE "ALC-LAYOUT-(INJECTED|NOTFOUND|FAIL)" "$WORKDIR/serial.log" 2>/dev/null
 # environment-dependent driver-matching traffic).
 grep -qx "WEG-FBINIT-ARMED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "WEG-CES-ARMED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
-grep -q "HOOKFBINIT-FIRED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# initFB is one-shot early-boot: arming (above) is deterministic,
+# firing races framebuffer attach (guest-proven: fired in
+# 49036607156, missed in 49038595521 with ARMED present both times).
+# Accept any trampoline-fire marker as machinery proof.
+grep -q "HOOKFBINIT-FIRED" "$WORKDIR/serial.log" 2>/dev/null || \
+    grep -q "HOOKCES-FIRED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # AppleALC eraseRedundantLogs: NOT harness-required in this VM.
 # The recovery environment never enumerates AppleHDAController
 # (guest-proven: no HDA kext in enumeration and no registry-visible
