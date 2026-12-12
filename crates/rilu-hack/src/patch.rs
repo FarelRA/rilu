@@ -183,17 +183,23 @@ pub fn live_patch_count() -> usize {
 const MAX_LOOKUP_IMAGE: u64 = 8 * 1024 * 1024;
 
 /// Lookup patch (Lilu `applyLookupPatch` equivalent, ABI 1.4):
-/// find the first occurrence of `find` in the loaded image of a
-/// kext delivered to `owner` (declared dependency, UUID-verified
-/// at delivery) and journal a same-length byte replacement there.
-/// Requires `CAP_KEXT_PATCH`.
+/// replace occurrences of `find` (up to `count`; `0` = all, hard
+/// cap 64) in the loaded image of a kext delivered to `owner`
+/// (declared dependency, UUID-verified at delivery) with
+/// journaled same-length replacements. Requires `CAP_KEXT_PATCH`.
 ///
 /// # Errors
 /// `UNSUPPORTED` without the capability or delivered-dep match;
 /// `INVALID_ARGUMENT` for empty or unequal-length patterns;
 /// `NOT_FOUND` when the kext is not loaded or the pattern is
 /// absent (e.g. already patched); journal statuses propagate.
-pub fn lookup_patch(owner: u32, kext_id: u64, find: &[u8], repl: &[u8]) -> Result<(), Status> {
+pub fn lookup_patch(
+    owner: u32,
+    kext_id: u64,
+    find: &[u8],
+    repl: &[u8],
+    count: u32,
+) -> Result<(), Status> {
     if find.is_empty() || repl.len() != find.len() {
         return Err(Status::INVALID_ARGUMENT);
     }
@@ -226,19 +232,45 @@ pub fn lookup_patch(owner: u32, kext_id: u64, find: &[u8], repl: &[u8]) -> Resul
         .map_err(|_| Status::NO_MEMORY)?;
     image.resize(size_usize, 0);
     KernelMemory.read_bytes(base, &mut image)?;
-    let at = rilu_pristine::journal::find_subslice(&image, find).ok_or(Status::NOT_FOUND)?;
-    let addr = base
-        .checked_add(u64::try_from(at).map_err(|_| Status::INVALID_ARGUMENT)?)
-        .ok_or(Status::INVALID_ARGUMENT)?;
-    apply(
-        owner,
-        addr,
-        PatchKind::Bytes,
-        find,
-        repl,
-        b"lookup patch",
-        false,
-    )?;
+    // Collect occurrence offsets on the snapshot, then apply in
+    // order (each apply re-checks expected bytes at write time).
+    // `count == 0` means all occurrences; hard cap 64 applies.
+    let mut offsets: alloc::vec::Vec<usize, KernelAlloc> = alloc::vec::Vec::new_in(KernelAlloc);
+    let mut from = 0usize;
+    while count == 0 || u32::try_from(offsets.len()).unwrap_or(u32::MAX) < count {
+        if offsets.len() >= 64 {
+            break;
+        }
+        let Some(found_at) =
+            rilu_pristine::journal::find_subslice(image.get(from..).unwrap_or(&[]), find)
+        else {
+            break;
+        };
+        let Some(at) = from.checked_add(found_at) else {
+            break;
+        };
+        offsets.try_reserve(1).map_err(|_| Status::NO_MEMORY)?;
+        offsets.push(at);
+        let Some(next) = at.checked_add(1) else { break };
+        from = next;
+    }
+    if offsets.is_empty() {
+        return Err(Status::NOT_FOUND);
+    }
+    for at in offsets {
+        let addr = base
+            .checked_add(u64::try_from(at).map_err(|_| Status::INVALID_ARGUMENT)?)
+            .ok_or(Status::INVALID_ARGUMENT)?;
+        apply(
+            owner,
+            addr,
+            PatchKind::Bytes,
+            find,
+            repl,
+            b"lookup patch",
+            false,
+        )?;
+    }
     Ok(())
 }
 

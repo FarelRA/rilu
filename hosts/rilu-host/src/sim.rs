@@ -676,6 +676,7 @@ impl HostBackend for Sim {
         _kext: KextId,
         _find: &[u8],
         _repl: &[u8],
+        _count: u32,
     ) -> Result<(), Status> {
         // No loaded kext images in the simulator.
         Err(Status::UNSUPPORTED)

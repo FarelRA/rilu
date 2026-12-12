@@ -352,6 +352,7 @@ unsafe extern "C" fn patches_lookup(
     kext_id: u64,
     find: rilu_abi::SliceRef<u8>,
     repl: rilu_abi::SliceRef<u8>,
+    count: u32,
 ) -> Status {
     let find_slice =
         match rilu_murky::validated_slice(find.ptr, find.len, rilu_abi::MAX_PATCH_BYTES) {
@@ -364,7 +365,7 @@ unsafe extern "C" fn patches_lookup(
             Err(e) => return e,
         };
     status_of(rilu_hack::patch::lookup_patch(
-        token, kext_id, find_slice, repl_slice,
+        token, kext_id, find_slice, repl_slice, count,
     ))
 }
 
