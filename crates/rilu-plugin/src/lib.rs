@@ -370,6 +370,19 @@ pub trait HostBackend {
     /// `UNSUPPORTED` without `KERNEL_PATCH`, `INVALID_ARGUMENT`
     /// unknown hook id / unsuitable prologue, `NOT_FOUND` target.
     fn hook_create(&self, token: u32, hook_id: u32, callback: usize, arg: usize) -> Result<u32>;
+    /// Create a disabled kext-scoped hook for curated registry id
+    /// `kext_hook_id` inside delivered kext `kext`.
+    /// # Errors
+    /// `UNSUPPORTED` without `KERNEL_PATCH`, `INVALID_ARGUMENT`
+    /// unknown id, `NOT_FOUND` kext/symbol.
+    fn hook_create_in_kext(
+        &self,
+        token: u32,
+        kext: KextId,
+        kext_hook_id: u32,
+        callback: usize,
+        arg: usize,
+    ) -> Result<u32>;
     /// Enable a hook (install detour).
     /// # Errors
     /// `UNSUPPORTED` without `KERNEL_PATCH`, `NOT_FOUND` handle.
@@ -392,6 +405,13 @@ pub struct HookHandle(pub u32);
 pub const HOOK_CS_VALIDATE_RANGE: u32 = 0;
 /// See [`HOOK_CS_VALIDATE_RANGE`].
 pub const HOOK_CS_VALIDATE_PAGE: u32 = 1;
+/// Kernel-scope hook id for `IOService::copyExistingServices`
+/// (`WhateverGreen` `kern_igfx` wrap, ABI 1.6 registry append).
+pub const HOOK_IO_SERVICE_COPY_EXISTING_SERVICES: u32 = 2;
+/// Kext-scope hook id for `IOFramebuffer::initFB` in
+/// `com.apple.iokit.IOGraphicsFamily` (`WhateverGreen`
+/// `wrapFramebufferInit` route, ABI 1.6).
+pub const KEXT_HOOK_IOFRAMEBUFFER_INITFB: u32 = 0;
 
 /// Call-original handle for `cs_validate_range` hooks: invoking it
 /// runs the relocated original prologue + jump back to the target.
@@ -434,6 +454,33 @@ pub type CsValidatePageCallback = fn(
     tainted: *mut i32,
     nx: *mut i32,
 ) -> u32;
+
+/// Call-original handle for `IOFramebuffer::initFB` hooks
+/// (`WhateverGreen` `wrapFramebufferInit` route): invoking it runs
+/// the relocated original prologue + jump back to the target.
+pub type IoFramebufferInitFbOrig<'a> = &'a dyn Fn() -> i32;
+
+/// Typed `IOFramebuffer::initFB` hook callback: receives the
+/// call-original handle and the framebuffer `this` pointer;
+/// returns the `IOReturn` handed back to the caller.
+pub type IoFramebufferInitFbCallback =
+    fn(arg: usize, orig: IoFramebufferInitFbOrig<'_>, this: usize) -> i32;
+
+/// Call-original handle for `IOService::copyExistingServices`
+/// hooks (`WhateverGreen` `wrapCopyExistingServices` route).
+pub type CopyExistingServicesOrig<'a> = &'a dyn Fn(usize, u32, u32) -> usize;
+
+/// Typed `copyExistingServices` hook callback: receives the
+/// match dictionary pointer + options/max-count and returns the
+/// `OSMap` pointer (as `usize`) handed back to the caller.
+pub type CopyExistingServicesCallback = fn(
+    arg: usize,
+    orig: CopyExistingServicesOrig<'_>,
+    service: usize,
+    dict: usize,
+    options: u32,
+    max_count: u32,
+) -> usize;
 
 /// Plugin-facing context. Valid for one callback invocation.
 pub struct Context<'a> {
@@ -665,6 +712,49 @@ impl<'a> Context<'a> {
         Ok(HookHandle(handle))
     }
 
+    /// Create (disabled) an `IOFramebuffer::initFB` hook inside
+    /// delivered kext `kext` (`WhateverGreen` route subset).
+    /// # Errors
+    /// `UNSUPPORTED` without `KERNEL_PATCH`, `NOT_FOUND` when the
+    /// kext/symbol is absent, `INVALID_ARGUMENT` for an
+    /// unrelocatable prologue.
+    #[allow(clippy::as_conversions)] // fn ptr -> usize is the ABI-native form
+    pub fn hook_ioframebuffer_initfb(
+        &self,
+        kext: KextId,
+        callback: IoFramebufferInitFbCallback,
+        arg: usize,
+    ) -> Result<HookHandle> {
+        let handle = self.backend.hook_create_in_kext(
+            self.token,
+            kext,
+            KEXT_HOOK_IOFRAMEBUFFER_INITFB,
+            callback as *const () as usize,
+            arg,
+        )?;
+        Ok(HookHandle(handle))
+    }
+
+    /// Create (disabled) an `IOService::copyExistingServices`
+    /// hook (kernel scope; `WhateverGreen` wrap subset).
+    /// # Errors
+    /// `UNSUPPORTED` without `KERNEL_PATCH`, `INVALID_ARGUMENT`
+    /// for an unrelocatable prologue.
+    #[allow(clippy::as_conversions)] // fn ptr -> usize is the ABI-native form
+    pub fn hook_copy_existing_services(
+        &self,
+        callback: CopyExistingServicesCallback,
+        arg: usize,
+    ) -> Result<HookHandle> {
+        let handle = self.backend.hook_create(
+            self.token,
+            HOOK_IO_SERVICE_COPY_EXISTING_SERVICES,
+            callback as *const () as usize,
+            arg,
+        )?;
+        Ok(HookHandle(handle))
+    }
+
     /// Enable a hook by handle (see `hook_cs_validate_range`).
     /// # Errors
     /// `UNSUPPORTED` without `KERNEL_PATCH`, `NOT_FOUND` handle.
@@ -737,9 +827,11 @@ pub trait Plugin: Sized {
 pub mod prelude {
     pub use super::rilu_plugin;
     pub use super::{
-        Context, CsValidatePageCallback, CsValidatePageOrig, CsValidateRangeCallback,
-        CsValidateRangeOrig, DeviceValue, HOOK_CS_VALIDATE_PAGE, HOOK_CS_VALIDATE_RANGE,
-        HookHandle, KextId, KextInfo, Patch, PatchId, Plugin, PluginMeta, PluginToken,
-        ProcessEvent, Result, Status, SymbolId,
+        Context, CopyExistingServicesCallback, CopyExistingServicesOrig, CsValidatePageCallback,
+        CsValidatePageOrig, CsValidateRangeCallback, CsValidateRangeOrig, DeviceValue,
+        HOOK_CS_VALIDATE_PAGE, HOOK_CS_VALIDATE_RANGE, HOOK_IO_SERVICE_COPY_EXISTING_SERVICES,
+        HookHandle, IoFramebufferInitFbCallback, IoFramebufferInitFbOrig,
+        KEXT_HOOK_IOFRAMEBUFFER_INITFB, KextId, KextInfo, Patch, PatchId, Plugin, PluginMeta,
+        PluginToken, ProcessEvent, Result, Status, SymbolId,
     };
 }

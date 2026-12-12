@@ -731,14 +731,44 @@ pub static BOOT_API: rilu_abi::BootApiV1 = rilu_abi::BootApiV1 {
 };
 /// Hook sub-table (since 1.2, ADR-0014; `vnode_path` since 1.3).
 pub static HOOK_API: rilu_abi::HookApiV1 = rilu_abi::HookApiV1 {
-    size: 48,
+    size: 56,
     abi: RILU_ABI_VERSION_CONST,
     create: Some(hooks_create),
     enable: Some(hooks_enable),
     disable: Some(hooks_disable),
     remove: Some(hooks_remove),
     vnode_path: Some(hooks_vnode_path),
+    create_in_kext: Some(hooks_create_in_kext),
 };
+
+unsafe extern "C" fn hooks_create_in_kext(
+    token: u32,
+    kext_id: u64,
+    kext_hook_id: u32,
+    callback: usize,
+    arg: usize,
+    out: *mut u32,
+) -> Status {
+    if out.is_null() {
+        return Status::INVALID_ARGUMENT;
+    }
+    let mut id = 0u32;
+    match rilu_hack::hooks::create_in_kext(
+        token,
+        kext_id,
+        kext_hook_id,
+        u64::try_from(callback).unwrap_or(0),
+        u64::try_from(arg).unwrap_or(0),
+        &mut id,
+    ) {
+        Ok(()) => {
+            // SAFETY: out checked non-null above; caller-provided storage.
+            unsafe { *out = id };
+            Status::OK
+        }
+        Err(e) => e,
+    }
+}
 
 unsafe extern "C" fn hooks_create(
     token: u32,

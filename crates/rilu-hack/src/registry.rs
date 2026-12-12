@@ -656,6 +656,60 @@ pub fn symbols_resolve(token: u32, names: &[&str]) -> Result<u64, Status> {
     })
 }
 
+/// Parse+load+resolve a symbol in the kext image at `img`
+/// (shared by `symbols_resolve_in_kext` and kext-scoped hooks).
+/// # Errors
+/// `NOT_FOUND` when the image carries no symtab or no name resolves.
+pub(crate) fn resolve_in_kext_image(
+    img: &crate::image::ImageInfo,
+    names: &[&str],
+) -> Result<crate::symbols::ResolvedSymbol, Status> {
+    let mem = KernelMemory;
+    let kinds: alloc::vec::Vec<crate::symbols::SymbolKind> = img
+        .section_names()
+        .iter()
+        .map(|n| {
+            if *n == b"__text" {
+                crate::symbols::SymbolKind::Function
+            } else {
+                crate::symbols::SymbolKind::Data
+            }
+        })
+        .collect();
+    let loc = img.symtab.ok_or(Status::NOT_FOUND)?;
+    let table = crate::symbols::SymbolTable::load(&mem, img, &loc, &kinds, 1)?;
+    table.resolve(img, names)
+}
+
+/// Resolve a symbol address inside a delivered kext (hook service).
+/// # Errors
+/// `NOT_FOUND` when the kext is not loaded for this token, the
+/// image has no symtab, or no name resolves.
+pub(crate) fn resolve_kext_symbol_addr(
+    token: u32,
+    kext_id: u64,
+    names: &[&str],
+) -> Result<u64, Status> {
+    let target_addr = with_host(|state: &mut HostState| -> Result<u64, Status> {
+        let rec = find_record_mut(state, token)?;
+        if !rec.delivered.iter().any(|d| d.kext_id == kext_id) {
+            return Err(Status::NOT_FOUND);
+        }
+        state
+            .loaded_kexts
+            .iter()
+            .find(|k| k.kext_id == kext_id)
+            .map(|k| k.addr)
+            .ok_or(Status::NOT_FOUND)
+    })?;
+    if target_addr == 0 {
+        return Err(Status::NOT_FOUND);
+    }
+    let mem = KernelMemory;
+    let img = crate::image::parse_image(&mem, target_addr)?;
+    Ok(resolve_in_kext_image(&img, names)?.addr)
+}
+
 /// `SymbolApiV1::resolve_in_kext` (declared + delivered deps only).
 /// # Errors
 /// Propagates the underlying `Status` (see module docs).
@@ -678,20 +732,7 @@ pub fn symbols_resolve_in_kext(token: u32, kext_id: u64, names: &[&str]) -> Resu
     }
     let mem = KernelMemory;
     let img = crate::image::parse_image(&mem, target_addr)?;
-    let kinds: alloc::vec::Vec<crate::symbols::SymbolKind> = img
-        .section_names()
-        .iter()
-        .map(|n| {
-            if *n == b"__text" {
-                crate::symbols::SymbolKind::Function
-            } else {
-                crate::symbols::SymbolKind::Data
-            }
-        })
-        .collect();
-    let loc = img.symtab.ok_or(Status::NOT_FOUND)?;
-    let table = crate::symbols::SymbolTable::load(&mem, &img, &loc, &kinds, 1)?;
-    let resolved = table.resolve(&img, names)?;
+    let resolved = resolve_in_kext_image(&img, names)?;
     let region = img
         .segments
         .iter()

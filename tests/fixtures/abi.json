@@ -1,5 +1,5 @@
 {
-  "abi": {"major": 1, "minor": 5},
+  "abi": {"major": 1, "minor": 6},
   "types": [
     {"name": "KmodInfo", "size": 196, "align": 4, "fields": [{"name": "next", "offset": 0}, {"name": "info_version", "offset": 8}, {"name": "id", "offset": 12}, {"name": "name", "offset": 16}, {"name": "version", "offset": 80}, {"name": "reference_count", "offset": 144}, {"name": "reference_list", "offset": 148}, {"name": "address", "offset": 156}, {"name": "size", "offset": 164}, {"name": "hdr_size", "offset": 172}, {"name": "start", "offset": 180}, {"name": "stop", "offset": 188}]},
     {"name": "AbiVersion", "size": 4, "align": 2, "fields": [{"name": "major", "offset": 0}, {"name": "minor", "offset": 2}]},
@@ -33,6 +33,6 @@
     {"name": "FileApiV1", "size": 16, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "read", "offset": 8}]},
     {"name": "BootApiV1", "size": 16, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "get", "offset": 8}]},
     {"name": "HostApiV1", "size": 152, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "host_version", "offset": 8}, {"name": "build_id", "offset": 16}, {"name": "log", "offset": 32}, {"name": "register", "offset": 40}, {"name": "unregister", "offset": 48}, {"name": "capabilities", "offset": 56}, {"name": "kernel", "offset": 64}, {"name": "symbols", "offset": 72}, {"name": "patches", "offset": 80}, {"name": "kexts", "offset": 88}, {"name": "user", "offset": 96}, {"name": "device", "offset": 104}, {"name": "efi", "offset": 112}, {"name": "nvram", "offset": 120}, {"name": "files", "offset": 128}, {"name": "boot", "offset": 136}, {"name": "hooks", "offset": 144}]},
-    {"name": "HookApiV1", "size": 48, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "create", "offset": 8}, {"name": "enable", "offset": 16}, {"name": "disable", "offset": 24}, {"name": "remove", "offset": 32}]}
+    {"name": "HookApiV1", "size": 56, "align": 8, "fields": [{"name": "size", "offset": 0}, {"name": "abi", "offset": 4}, {"name": "create", "offset": 8}, {"name": "enable", "offset": 16}, {"name": "disable", "offset": 24}, {"name": "remove", "offset": 32}]}
   ]
 }
