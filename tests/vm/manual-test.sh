@@ -41,6 +41,7 @@ set -- qemu-system-x86_64 \
     -cdrom "$RECOVERY_ISO" \
     -netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
     -device virtio-rng-pci \
+    -device intel-hda,id=hda0 -device hda-duplex,bus=hda0.0 \
     -device isa-applesmc,osk="$APPLESMC_OSK" \
     -display none \
     -no-reboot \
@@ -144,6 +145,11 @@ if [[ "${RILU_BOOTARGS_EXTRA:-}" == *"agdpmod=pikera"* ]]; then
 else
     grep -qx "WEG-AGDP-SKIP" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 fi
+# AppleALC eraseRedundantLogs lookup patch on AppleHDAController
+# (HDA device present in the VM; AppleHDA engine may not load
+# without a matching codec, so only the controller erasure is
+# required).
+grep -qx "ALC-LOG-C-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # Live post-registration delivery: AppleGraphicsControl loads late
 # (after both registrations); its identifier line must appear after
 # the first PLUGIN-REGISTERED line (polling listener, not snapshot).
