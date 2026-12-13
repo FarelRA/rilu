@@ -278,7 +278,83 @@ pub fn phase_b() {
     rilu_murky::log_str(2, "rilu: phase B done (user-ready, root mounted)");
     crate::registry::deliver_user_ready();
     kstop_selftest();
+    slr_walk_dump();
     start_kext_polling();
+}
+
+/// DIAG: walk every queued shared region (`cpu_type`/base/slide)
+/// plus the primary pointer, to settle which regions exist at
+/// Phase B.
+fn slr_walk_dump() {
+    let hex_dump = |tag: &[u8], addr: u64, len: usize| {
+        let mut dump = [0u8; 80];
+        let n = len.min(dump.len());
+        let Some(buf) = dump.get_mut(..n) else { return };
+        if KernelMemory.read_bytes(addr, buf).is_err() {
+            return;
+        }
+        rilu_murky::serial_write(tag);
+        for b in buf.iter() {
+            let hi = b >> 4;
+            let lo = b & 0xF;
+            let mut pair = [b'0'; 2];
+            if let Some(slot) = pair.first_mut() {
+                *slot = if hi < 10 {
+                    b'0'.saturating_add(hi)
+                } else {
+                    b'a'.saturating_add(hi.saturating_sub(10))
+                };
+            }
+            if let Some(slot) = pair.get_mut(1) {
+                *slot = if lo < 10 {
+                    b'0'.saturating_add(lo)
+                } else {
+                    b'a'.saturating_add(lo.saturating_sub(10))
+                };
+            }
+            rilu_murky::serial_write(&pair);
+        }
+        rilu_murky::serial_write(b"\n");
+    };
+    let (queue_addr, primary) = with_host(|state: &mut HostState| -> Option<(u64, u64)> {
+        let table = state.symbols.as_ref()?;
+        let img = state.image.as_ref()?;
+        let q = table.resolve(img, &["_vm_shared_region_queue"]).ok()?;
+        let mut pbuf = [0u8; 8];
+        let prim = table
+            .resolve(img, &["_primary_system_shared_region"])
+            .ok()
+            .and_then(|sym| {
+                KernelMemory
+                    .read_bytes(sym.addr, &mut pbuf)
+                    .ok()
+                    .map(|()| u64::from_le_bytes(pbuf))
+            })
+            .unwrap_or(0);
+        Some((q.addr, prim))
+    })
+    .unwrap_or((0, 0));
+    hex_dump(b"RILU-SLR-PRIM ", primary, 8);
+    if queue_addr == 0 {
+        rilu_murky::serial_write(b"RILU-SLR-QMISS\n");
+        return;
+    }
+    let read_u64 = |addr: u64| -> u64 {
+        let mut buf = [0u8; 8];
+        match KernelMemory.read_bytes(addr, &mut buf) {
+            Ok(()) => u64::from_le_bytes(buf),
+            Err(_) => 0,
+        }
+    };
+    let mut entry = read_u64(queue_addr);
+    for i in 0..4u32 {
+        if entry == 0 || entry == queue_addr {
+            break;
+        }
+        hex_dump(b"RILU-SLR-ENT ", entry, 0x48);
+        let _ = i;
+        entry = read_u64(entry.saturating_add(8));
+    }
 }
 
 /// Guest proof for the `kmod_stop` refusal predicate (ADR-0012):
