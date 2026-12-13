@@ -278,7 +278,55 @@ pub fn phase_b() {
     rilu_murky::log_str(2, "rilu: phase B done (user-ready, root mounted)");
     crate::registry::deliver_user_ready();
     kstop_selftest();
+    slr_dump();
     start_kext_polling();
+}
+
+/// DIAG (ABI 1.1 groundwork): dump the primary shared-region
+/// struct header so `sr_slide` offset can be measured from guest
+/// evidence (cpu_type field at predicted 0x20 cross-checks layout).
+fn slr_dump() {
+    let region_ptr = with_host(|state: &mut HostState| -> Option<u64> {
+        let table = state.symbols.as_ref()?;
+        let img = state.image.as_ref()?;
+        let sym = table
+            .resolve(img, &["_primary_system_shared_region"])
+            .ok()?;
+        let mut buf = [0u8; 8];
+        KernelMemory.read_bytes(sym.addr, &mut buf).ok()?;
+        Some(u64::from_le_bytes(buf))
+    });
+    let Some(region) = region_ptr.filter(|v| *v != 0) else {
+        rilu_murky::serial_write(b"RILU-SLR-NULL\n");
+        return;
+    };
+    let mut dump = [0u8; 96];
+    if KernelMemory.read_bytes(region, &mut dump).is_err() {
+        rilu_murky::serial_write(b"RILU-SLR-READFAIL\n");
+        return;
+    }
+    rilu_murky::serial_write(b"RILU-SLR-DUMP ");
+    for b in &dump {
+        let hi = b >> 4;
+        let lo = b & 0xF;
+        let mut pair = [b'0'; 2];
+        if let Some(slot) = pair.first_mut() {
+            *slot = if hi < 10 {
+                b'0'.saturating_add(hi)
+            } else {
+                b'a'.saturating_add(hi.saturating_sub(10))
+            };
+        }
+        if let Some(slot) = pair.get_mut(1) {
+            *slot = if lo < 10 {
+                b'0'.saturating_add(lo)
+            } else {
+                b'a'.saturating_add(lo.saturating_sub(10))
+            };
+        }
+        rilu_murky::serial_write(&pair);
+    }
+    rilu_murky::serial_write(b"\n");
 }
 
 /// Guest proof for the `kmod_stop` refusal predicate (ADR-0012):
