@@ -140,6 +140,12 @@ elif [[ "${RILU_BOOTARGS_EXTRA:-}" == *"pagespike=2"* ]]; then
     grep -qx "REV-SPIKE-ARMED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
     grep -qx "REV-SPIKE2-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 fi
+# Bounded gated mutation (revgated): live-path perform must run
+# without killing the guest; OK = mutated, NOOP = ran, no match.
+if [[ "${RILU_BOOTARGS_EXTRA:-}" == *"revgated=1"* ]]; then
+    grep -qx "REV-GATED-ARMED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+    grep -qE "REV-GATED-(OK|NOOP)" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+fi
 grep -q "HOOKPAGE-FIRED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "REV-SELFTEST-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # kmod_stop refusal predicate (Phase-B self-test): refused while

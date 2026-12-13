@@ -355,6 +355,40 @@ fn spike_perform(data: &mut [u8], mode: u32) -> u32 {
     }
 }
 
+/// Bounded gated-perform probe (boot arg `revgated`): 0 = off,
+/// 1 = armed. Distinct from the pagespike write probe: this runs
+/// the real `perform_replacements` on live cache-path pages, at
+/// most [`GATED_MAX_TRIES`] pages, under the spike discipline
+/// (out-of-line, no logging in fault context).
+static REVGATED_MODE: AtomicU32 = AtomicU32::new(0);
+/// Gated performs attempted so far.
+static GATED_TRIES: AtomicU32 = AtomicU32::new(0);
+/// Gated outcome: 0 = pending, 1 = mutated (edits > 0),
+/// 2 = tries exhausted without a match.
+static GATED_OUTCOME: AtomicU32 = AtomicU32::new(0);
+/// Maximum gated performs (bounds live-path scan cost).
+const GATED_MAX_TRIES: u32 = 16;
+
+/// One bounded gated perform attempt (out-of-line). Non-cache
+/// paths return immediately; cache-path pages consume one try.
+#[inline(never)]
+fn gated_once(path: &str, data: &mut [u8]) {
+    if GATED_TRIES.load(Ordering::Acquire) >= GATED_MAX_TRIES {
+        return;
+    }
+    if !is_shared_cache_path(path) {
+        return;
+    }
+    let tries = GATED_TRIES.fetch_add(1, Ordering::AcqRel).saturating_add(1);
+    let cfg = snapshot_config();
+    let edits = perform_replacements(path, data, &cfg);
+    if edits > 0 {
+        GATED_OUTCOME.store(1, Ordering::Release);
+    } else if tries >= GATED_MAX_TRIES {
+        GATED_OUTCOME.store(2, Ordering::Release);
+    }
+}
+
 /// `cs_validate_page` hook callback (the `BigSur`+ routing): call
 /// the original first, then perform replacements — exactly the
 /// original handler order.
@@ -376,6 +410,12 @@ fn cs_page_cb(
     if spike_mode != 0 && !SPIKE_DONE.swap(true, Ordering::AcqRel) {
         let outcome = spike_perform(data, spike_mode);
         SPIKE_OUTCOME.store(outcome, Ordering::Release);
+        return 0;
+    }
+    // Bounded gated mutation probe (revgated): replaces the
+    // unbounded perform_gated path while armed.
+    if REVGATED_MODE.load(Ordering::Acquire) != 0 {
+        gated_once(path, data);
         return 0;
     }
     // Fault-path budget: one atomic load decides; the common
@@ -491,6 +531,21 @@ impl Plugin for RestrictEvents {
             }
         }
 
+        // Bounded gated mutation probe (`revgated=1`): arms the
+        // cache-path perform with the spike discipline and forces
+        // needs_mem so the cache mem branch is live.
+        let mut gated_buf = [0u8; 8];
+        if let Ok(n) = ctx.boot_arg("revgated", &mut gated_buf)
+            && let Some(text) = gated_buf.get(..n)
+            && let Some(first) = text.first()
+            && matches!(first, 1 | b'1')
+        {
+            REVGATED_MODE.store(1, Ordering::Release);
+            NEEDS_MEM.store(true, Ordering::Release);
+            refresh_gate();
+            ctx.log_info("REV-GATED-ARMED");
+        }
+
         match ctx.hook_cs_validate_page(cs_page_cb, 0) {
             Ok(handle) => match ctx.hook_enable(handle) {
                 Ok(()) => {
@@ -507,7 +562,21 @@ impl Plugin for RestrictEvents {
         Ok(())
     }
 
+    fn on_kext_loaded(&mut self, ctx: &mut Context<'_>, _kext: &KextInfo<'_>) -> Result<()> {
+        match GATED_OUTCOME.load(Ordering::Acquire) {
+            1 => ctx.log_info("REV-GATED-OK"),
+            2 => ctx.log_info("REV-GATED-NOOP"),
+            _ => {}
+        }
+        Ok(())
+    }
+
     fn on_user_ready(&mut self, ctx: &mut Context<'_>) -> Result<()> {
+        match GATED_OUTCOME.load(Ordering::Acquire) {
+            1 => ctx.log_info("REV-GATED-OK"),
+            2 => ctx.log_info("REV-GATED-NOOP"),
+            _ => {}
+        }
         match SPIKE_OUTCOME.load(Ordering::Acquire) {
             1 => ctx.log_info("REV-SPIKE1-OK"),
             2 => ctx.log_info("REV-SPIKE2-OK"),
