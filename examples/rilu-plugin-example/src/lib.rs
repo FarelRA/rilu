@@ -302,6 +302,9 @@ impl Plugin for Example {
                 Ok(info) if info.libsystem_load_address != 0 && info.mapping_count > 0 => {
                     self.flags |= F_CACHE_DONE;
                     ctx.log_info("PLUGIN-CACHE-OK");
+                    if info.header_magic_ok && info.libsystem_file_offset != 0 {
+                        ctx.log_info("PLUGIN-CACHE-XLATE-OK");
+                    }
                 }
                 Ok(_) => {
                     if self.flags & F_CACHE_FAIL_LOGGED == 0 {

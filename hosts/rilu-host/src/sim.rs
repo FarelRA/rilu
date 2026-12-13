@@ -690,6 +690,8 @@ impl HostBackend for Sim {
             code_signature_offset: 0x2CFE_C000,
             libsystem_load_address: 0x7FF8_0010_0000,
             libsystem_text_size: 0x12345,
+            libsystem_file_offset: 0x10_0000,
+            header_magic_ok: true,
         })
     }
 

@@ -383,6 +383,15 @@ fn types() -> Vec<Ty> {
                     offset_of!(SharedCacheInfoV1, libsystem_text_size),
                 ),
                 ("reserved", offset_of!(SharedCacheInfoV1, reserved)),
+                (
+                    "libsystem_file_offset",
+                    offset_of!(SharedCacheInfoV1, libsystem_file_offset),
+                ),
+                (
+                    "header_magic_ok",
+                    offset_of!(SharedCacheInfoV1, header_magic_ok),
+                ),
+                ("reserved2", offset_of!(SharedCacheInfoV1, reserved2)),
             ],
         },
         Ty {

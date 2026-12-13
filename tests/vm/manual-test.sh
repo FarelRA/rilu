@@ -152,6 +152,7 @@ grep -qx "PLUGIN-SLIDE-READ-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # Tahoe's (Darwin 25); older legs prove the attempt executed.
 if [[ "${RILU_MIN_KERNEL:-}" == 25* ]]; then
     grep -qx "PLUGIN-CACHE-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+    grep -qx "PLUGIN-CACHE-XLATE-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 else
     grep -qE "PLUGIN-CACHE-(OK|READFAIL-(NF|IO|EMPTY))" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 fi
