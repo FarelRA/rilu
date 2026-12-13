@@ -376,6 +376,21 @@ fn gated_once(path: &str, data: &mut [u8]) {
     if GATED_TRIES.load(Ordering::Acquire) >= GATED_MAX_TRIES {
         return;
     }
+    // DiskArbitrationAgent page: single-occurrence disk patch.
+    // Bounded to one mutation so the probe cannot rewrite the
+    // daemon beyond the first expected site.
+    if path == PATH_DISKARB {
+        let cfg = snapshot_config();
+        if cfg.enable_disk
+            && let Some(at) = data.windows(DISK_FIND.len()).position(|w| w == DISK_FIND)
+            && let Some(slot) = data.get_mut(at..at.saturating_add(DISK_REPL.len()))
+        {
+            slot.copy_from_slice(DISK_REPL);
+            GATED_TRIES.store(GATED_MAX_TRIES, Ordering::Release);
+            GATED_OUTCOME.store(1, Ordering::Release);
+        }
+        return;
+    }
     if !is_shared_cache_path(path) {
         return;
     }
