@@ -53,7 +53,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use rilu_plugin::prelude::*;
 
@@ -446,6 +446,104 @@ fn gated_once(path: &str, data: &mut [u8]) {
     }
 }
 
+/// Offset-gate range (libsystem file offsets from ABI 1.10
+/// `shared_cache_info`); 0 = unset.
+static RANGE_LO: AtomicU64 = AtomicU64::new(0);
+/// Exclusive end of the offset-gate range.
+static RANGE_HI: AtomicU64 = AtomicU64::new(0);
+/// An in-range page has been seen while armed.
+static RANGE_SEEN: AtomicBool = AtomicBool::new(false);
+/// Offset-gated mutation already attempted.
+static AT_DONE: AtomicBool = AtomicBool::new(false);
+
+/// Expected-bytes site mutation (out-of-line): the first page
+/// of a Mach-O image starts with `MH_MAGIC_64`; flip its first
+/// byte, verify readback, restore, verify — journal discipline
+/// (expected bytes, bounded, restored) inside one call, after
+/// `orig` already validated the page.
+#[inline(never)]
+fn site_perform(data: &mut [u8]) -> u32 {
+    if data.get(..4) != Some(&[0xCF, 0xFA, 0xED, 0xFE]) {
+        return 3;
+    }
+    let Some(slot) = data.first_mut() else {
+        return 3;
+    };
+    let orig_byte = *slot;
+    *slot = !orig_byte;
+    let flipped_ok = *slot == !orig_byte;
+    *slot = orig_byte;
+    if flipped_ok && *slot == orig_byte {
+        1
+    } else {
+        3
+    }
+}
+
+/// Offset-aware `cs_validate_page` callback (the `revgated`
+/// carrier): call `orig` first, then — only for pages inside
+/// the libsystem file-offset range — attempt the bounded
+/// expected-bytes site mutation once.
+#[allow(clippy::too_many_arguments)] // mirrors the shim callback signature
+fn cs_page_at_cb(
+    _arg: usize,
+    orig: CsValidatePageAtOrig<'_>,
+    offset: u64,
+    _path: &str,
+    data: &mut [u8],
+    validated: *mut i32,
+    tainted: *mut i32,
+    nx: *mut i32,
+) -> u32 {
+    orig(data, validated, tainted, nx);
+    if REVGATED_MODE.load(Ordering::Acquire) == 0 {
+        return 0;
+    }
+    let lo = RANGE_LO.load(Ordering::Acquire);
+    let hi = RANGE_HI.load(Ordering::Acquire);
+    if lo == 0 || hi <= lo || offset < lo || offset >= hi {
+        return 0;
+    }
+    RANGE_SEEN.store(true, Ordering::Release);
+    if AT_DONE.swap(true, Ordering::AcqRel) {
+        return 0;
+    }
+    // Only the image's first page carries the Mach-O header;
+    // other in-range pages keep the attempt armed.
+    if offset != lo {
+        AT_DONE.store(false, Ordering::Release);
+        return 0;
+    }
+    if site_perform(data) == 1 {
+        GATED_OUTCOME.store(1, Ordering::Release);
+        1
+    } else {
+        if GATED_OUTCOME.load(Ordering::Acquire) == 0 {
+            GATED_OUTCOME.store(2, Ordering::Release);
+        }
+        0
+    }
+}
+
+/// Fetch the libsystem offset range via the ABI 1.10 service
+/// (normal context only; retries until the cache is readable).
+fn fetch_range(ctx: &Context<'_>) {
+    if RANGE_LO.load(Ordering::Acquire) != 0 {
+        return;
+    }
+    if let Ok(info) = ctx.shared_cache_info()
+        && info.libsystem_file_offset != 0
+        && info.libsystem_text_size > 0
+    {
+        RANGE_LO.store(info.libsystem_file_offset, Ordering::Release);
+        RANGE_HI.store(
+            info.libsystem_file_offset
+                .saturating_add(u64::from(info.libsystem_text_size)),
+            Ordering::Release,
+        );
+    }
+}
+
 /// `cs_validate_page` hook callback (the `BigSur`+ routing): call
 /// the original first, then perform replacements — exactly the
 /// original handler order.
@@ -603,7 +701,12 @@ impl Plugin for RestrictEvents {
             ctx.log_info("REV-GATED-ARMED");
         }
 
-        match ctx.hook_cs_validate_page(cs_page_cb, 0) {
+        let hook_result = if REVGATED_MODE.load(Ordering::Acquire) != 0 {
+            ctx.hook_cs_validate_page_at(cs_page_at_cb, 0)
+        } else {
+            ctx.hook_cs_validate_page(cs_page_cb, 0)
+        };
+        match hook_result {
             Ok(handle) => match ctx.hook_enable(handle) {
                 Ok(()) => {
                     self.hook = Some(handle);
@@ -616,10 +719,15 @@ impl Plugin for RestrictEvents {
             },
             Err(_) => ctx.log_info("REV-ARMFAIL-CREATE"),
         }
+        fetch_range(ctx);
         Ok(())
     }
 
     fn on_kext_loaded(&mut self, ctx: &mut Context<'_>, _kext: &KextInfo<'_>) -> Result<()> {
+        fetch_range(ctx);
+        if RANGE_SEEN.load(Ordering::Acquire) {
+            ctx.log_info("REV-GATED-RANGESEEN");
+        }
         if DISK_SEEN.load(Ordering::Acquire) {
             ctx.log_info("REV-GATED-DISKSEEN");
         }
