@@ -32,10 +32,11 @@
 //! - `detect`/`ignore`/`cfgmap` modes are not ported (`cfgmap`
 //!   panics in the original on modern macOS anyway).
 //! - Route subset (ABI 1.6): `IOFramebuffer::initFB` hooked with
-//!   count-and-call-original semantics, plus `-gfxrst` COPY console
-//!   capture into host storage at Phase B (phase 1; copy-back after
-//!   `initFB` needs the `fVramMap` member offset, not yet measured,
-//!   and ZEROFILL is unported) and
+//!   count-and-call-original semantics, plus `-gfxrst` COPY
+//!   capture+copy-back in the shim (console FB snapshot before
+//!   orig, restored into the VRAM map after; `fVramMap` offset and
+//!   virtual-address slot measured from the Tahoe
+//!   `IOGraphicsFamily` binary) and ZEROFILL mode, and
 //!   `IOService::copyExistingServices` hooked count-and-call-
 //!   original (the GPU-service filtering of
 //!   `wrapCopyExistingServices` is not ported).
