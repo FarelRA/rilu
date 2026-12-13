@@ -376,6 +376,9 @@ const GATED_MAX_TRIES: u32 = 4;
 const DISK_MAX_TRIES: u32 = 128;
 /// `DiskArbitrationAgent` pages seen while armed.
 static DISK_SEEN: AtomicBool = AtomicBool::new(false);
+/// `DiskArbitrationAgent` cryptex path (Tahoe vnode form; exact
+/// match keeps the fault-path compares length-cheap).
+const PATH_DISKARB_CRYPTEX: &str = "/System/Volumes/Preboot/Cryptexes/OS/System/Library/Frameworks/DiskArbitration.framework/Versions/A/Support/DiskArbitrationAgent";
 /// Disk-path gated performs attempted.
 static DISK_TRIES: AtomicU32 = AtomicU32::new(0);
 
@@ -383,12 +386,19 @@ static DISK_TRIES: AtomicU32 = AtomicU32::new(0);
 /// paths return immediately; cache-path pages consume one try.
 #[inline(never)]
 fn gated_once(path: &str, data: &mut [u8]) {
+    // Budget first: once both budgets are spent this is one
+    // atomic load (the suffix form ran a compare on every
+    // validation forever and wedged slow boots).
+    if GATED_TRIES.load(Ordering::Acquire) >= GATED_MAX_TRIES
+        && DISK_TRIES.load(Ordering::Acquire) >= DISK_MAX_TRIES
+    {
+        return;
+    }
     // DiskArbitrationAgent page: single-occurrence disk patch
     // on its own budget (does not starve on cache tries).
-    // Suffix match: on Tahoe the agent may validate under its
-    // cryptex path, so the exact Lilu-era path never fires
-    // (guest: no DISKSEEN in run 49140733580).
-    if path.ends_with("/DiskArbitrationAgent") {
+    // Exact match on legacy + cryptex paths (run 49140733580:
+    // legacy-only never matched on Tahoe).
+    if path == PATH_DISKARB || path == PATH_DISKARB_CRYPTEX {
         DISK_SEEN.store(true, Ordering::Release);
         if DISK_TRIES.load(Ordering::Acquire) >= DISK_MAX_TRIES {
             return;
