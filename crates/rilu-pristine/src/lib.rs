@@ -15,6 +15,8 @@
 
 extern crate alloc;
 
+/// Dyld shared cache header/mapping/image parsing (guest-measured layout).
+pub mod cache;
 /// Exactly-once phase gate (loom-checkable).
 pub mod gate;
 /// HDE64 instruction-length decoder (whole-instruction patch validation).

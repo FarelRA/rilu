@@ -344,6 +344,45 @@ fn types() -> Vec<Ty> {
                 ("abi", offset_of!(UserApiV1, abi)),
                 ("patch", offset_of!(UserApiV1, patch)),
                 ("revert", offset_of!(UserApiV1, revert)),
+                (
+                    "shared_cache_slide",
+                    offset_of!(UserApiV1, shared_cache_slide),
+                ),
+                (
+                    "shared_cache_info",
+                    offset_of!(UserApiV1, shared_cache_info),
+                ),
+            ],
+        },
+        Ty {
+            name: "SharedCacheInfoV1",
+            size: size_of::<SharedCacheInfoV1>(),
+            align: align_of::<SharedCacheInfoV1>(),
+            fields: &[
+                ("size", offset_of!(SharedCacheInfoV1, size)),
+                ("abi", offset_of!(SharedCacheInfoV1, abi)),
+                (
+                    "mapping_count",
+                    offset_of!(SharedCacheInfoV1, mapping_count),
+                ),
+                ("images_count", offset_of!(SharedCacheInfoV1, images_count)),
+                (
+                    "dyld_in_cache_mh",
+                    offset_of!(SharedCacheInfoV1, dyld_in_cache_mh),
+                ),
+                (
+                    "code_signature_offset",
+                    offset_of!(SharedCacheInfoV1, code_signature_offset),
+                ),
+                (
+                    "libsystem_load_address",
+                    offset_of!(SharedCacheInfoV1, libsystem_load_address),
+                ),
+                (
+                    "libsystem_text_size",
+                    offset_of!(SharedCacheInfoV1, libsystem_text_size),
+                ),
+                ("reserved", offset_of!(SharedCacheInfoV1, reserved)),
             ],
         },
         Ty {
@@ -495,6 +534,7 @@ pub fn print_lines() -> String {
         ("patch_api_v1_size", size_of::<PatchApiV1>()),
         ("kext_api_v1_size", size_of::<KextApiV1>()),
         ("user_api_v1_size", size_of::<UserApiV1>()),
+        ("shared_cache_info_v1_size", size_of::<SharedCacheInfoV1>()),
         ("device_api_v1_size", size_of::<DeviceApiV1>()),
         ("efi_api_v1_size", size_of::<EfiApiV1>()),
         ("nvram_api_v1_size", size_of::<NvramApiV1>()),

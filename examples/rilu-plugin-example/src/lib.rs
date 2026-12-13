@@ -35,12 +35,22 @@ const FILE_CANDIDATES: [(&str, &str, &str); 4] = [
 /// Example plugin state.
 #[derive(Debug, Default)]
 pub struct Example {
-    patched: bool,
     hook: Option<HookHandle>,
     slide_hook: Option<HookHandle>,
-    slide_read_done: bool,
-    slide_read_nf_logged: bool,
+    /// Packed one-shot latches (bits below).
+    flags: u32,
 }
+
+/// Example latch bits.
+const F_PATCHED: u32 = 1 << 0;
+/// Slide read succeeded.
+const F_SLIDE_DONE: u32 = 1 << 1;
+/// Slide `NOT_FOUND` already logged.
+const F_SLIDE_NF_LOGGED: u32 = 1 << 2;
+/// Cache info read succeeded.
+const F_CACHE_DONE: u32 = 1 << 3;
+/// Cache failure already logged.
+const F_CACHE_FAIL_LOGGED: u32 = 1 << 4;
 
 /// `vm_shared_region_slide` count-and-call-original hook
 /// (ABI 1.1 groundwork: slide capture in the shim).
@@ -142,15 +152,15 @@ impl Plugin for Example {
             Patch::bytes(version_sym, 0, &expected, &replacement)
                 .description("example: guest patch proof on _version[0]"),
         )?;
-        self.patched = true;
+        self.flags |= F_PATCHED;
         ctx.log_info("PLUGIN-PATCHED");
         Ok(())
     }
 
     fn on_user_ready(&mut self, ctx: &mut Context<'_>) -> Result<()> {
-        if self.patched {
+        if self.flags & F_PATCHED != 0 {
             ctx.revert_all()?;
-            self.patched = false;
+            self.flags &= !F_PATCHED;
             ctx.log_info("PLUGIN-REVERTED");
         }
         // File-backend guest proof (M3): a missing path must fail closed
@@ -266,15 +276,15 @@ impl Plugin for Example {
         // Deterministic slide read (ABI 1.8): Phase-B context, by
         // which time the 64-bit shared region is queued (Phase-A
         // registration precedes first cache mapping).
-        if !self.slide_read_done {
+        if self.flags & F_SLIDE_DONE == 0 {
             match ctx.shared_cache_slide() {
                 Ok(_) => {
-                    self.slide_read_done = true;
+                    self.flags |= F_SLIDE_DONE;
                     ctx.log_info("PLUGIN-SLIDE-READ-OK");
                 }
                 Err(Status::NOT_FOUND) => {
-                    if !self.slide_read_nf_logged {
-                        self.slide_read_nf_logged = true;
+                    if self.flags & F_SLIDE_NF_LOGGED == 0 {
+                        self.flags |= F_SLIDE_NF_LOGGED;
                         ctx.log_info("PLUGIN-SLIDE-READFAIL-NF");
                     }
                 }
@@ -283,6 +293,34 @@ impl Plugin for Example {
                     ctx.log_info("PLUGIN-SLIDE-READFAIL-INV");
                 }
                 Err(_) => ctx.log_info("PLUGIN-SLIDE-READFAIL-OTHER"),
+            }
+        }
+        // Dyld cache header/module summary (ABI 1.9): retry until
+        // the cache file read + parse succeeds.
+        if self.flags & F_CACHE_DONE == 0 {
+            match ctx.shared_cache_info() {
+                Ok(info) if info.libsystem_load_address != 0 && info.mapping_count > 0 => {
+                    self.flags |= F_CACHE_DONE;
+                    ctx.log_info("PLUGIN-CACHE-OK");
+                }
+                Ok(_) => {
+                    if self.flags & F_CACHE_FAIL_LOGGED == 0 {
+                        self.flags |= F_CACHE_FAIL_LOGGED;
+                        ctx.log_info("PLUGIN-CACHE-READFAIL-EMPTY");
+                    }
+                }
+                Err(Status::NOT_FOUND) => {
+                    if self.flags & F_CACHE_FAIL_LOGGED == 0 {
+                        self.flags |= F_CACHE_FAIL_LOGGED;
+                        ctx.log_info("PLUGIN-CACHE-READFAIL-NF");
+                    }
+                }
+                Err(_) => {
+                    if self.flags & F_CACHE_FAIL_LOGGED == 0 {
+                        self.flags |= F_CACHE_FAIL_LOGGED;
+                        ctx.log_info("PLUGIN-CACHE-READFAIL-IO");
+                    }
+                }
             }
         }
         if kext.uuid().iter().any(|b| *b != 0) {

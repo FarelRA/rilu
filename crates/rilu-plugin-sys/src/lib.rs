@@ -1371,6 +1371,43 @@ impl HostBackend for SysBackend {
         if st.is_error() { Err(st) } else { Ok(slide) }
     }
 
+    fn shared_cache_info(&self, token: u32) -> Result<rilu_plugin::SharedCacheInfo, Status> {
+        let host = self.host_or_unsupported()?;
+        let table = host.user;
+        if table.is_null() {
+            return Err(Status::UNSUPPORTED);
+        }
+        // SAFETY: bootstrap-validated host table.
+        let table_ref = unsafe { &*table };
+        let Some(read) = table_ref.shared_cache_info else {
+            return Err(Status::UNSUPPORTED);
+        };
+        let mut info = rilu_abi::SharedCacheInfoV1 {
+            size: 0,
+            abi: rilu_abi::RILU_ABI_VERSION,
+            mapping_count: 0,
+            images_count: 0,
+            dyld_in_cache_mh: 0,
+            code_signature_offset: 0,
+            libsystem_load_address: 0,
+            libsystem_text_size: 0,
+            reserved: 0,
+        };
+        // SAFETY: shared_cache_info signature per ABI 1.9; out storage lives for the call.
+        let st = unsafe { read(token, &raw mut info) };
+        if st.is_error() {
+            return Err(st);
+        }
+        Ok(rilu_plugin::SharedCacheInfo {
+            mapping_count: info.mapping_count,
+            images_count: info.images_count,
+            dyld_in_cache_mh: info.dyld_in_cache_mh,
+            code_signature_offset: info.code_signature_offset,
+            libsystem_load_address: info.libsystem_load_address,
+            libsystem_text_size: info.libsystem_text_size,
+        })
+    }
+
     fn device_property(
         &self,
         token: u32,

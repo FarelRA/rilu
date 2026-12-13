@@ -681,6 +681,18 @@ impl HostBackend for Sim {
         Ok(0)
     }
 
+    fn shared_cache_info(&self, token: u32) -> Result<rilu_plugin::SharedCacheInfo, Status> {
+        self.require(token, rilu_abi::CAP_DEVICE_INFO)?;
+        Ok(rilu_plugin::SharedCacheInfo {
+            mapping_count: 4,
+            images_count: 719,
+            dyld_in_cache_mh: 0x7FF8_0038_5000,
+            code_signature_offset: 0x2CFE_C000,
+            libsystem_load_address: 0x7FF8_0010_0000,
+            libsystem_text_size: 0x12345,
+        })
+    }
+
     fn efi_variable(&self, token: u32, name: &str, out: &mut [u8]) -> Result<usize, Status> {
         self.require(token, rilu_abi::CAP_EFI_RUNTIME)?;
         let st = self.state.borrow();

@@ -278,54 +278,7 @@ pub fn phase_b() {
     rilu_murky::log_str(2, "rilu: phase B done (user-ready, root mounted)");
     crate::registry::deliver_user_ready();
     kstop_selftest();
-    cache_dump();
     start_kext_polling();
-}
-
-/// DIAG (ABI 1.1 groundwork): hex-dump the first 1 KiB of the
-/// dyld shared cache file so its header layout can be measured
-/// from guest evidence before any parser is written.
-fn cache_dump() {
-    const CANDIDATES: &[&core::ffi::CStr] = &[
-        c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64",
-        c"/System/Library/dyld/dyld_shared_cache_x86_64",
-    ];
-    let mut buf = [0u8; 1024];
-    let mut done = false;
-    for path in CANDIDATES {
-        if let Ok(n) = rilu_murky::read_file_at(path, 0, &mut buf) {
-            if n == 0 {
-                continue;
-            }
-            rilu_murky::serial_write(b"RILU-CACHE-DUMP ");
-            for b in buf.iter().take(n) {
-                let hi = b >> 4;
-                let lo = b & 0xF;
-                let mut pair = [b'0'; 2];
-                if let Some(slot) = pair.first_mut() {
-                    *slot = if hi < 10 {
-                        b'0'.saturating_add(hi)
-                    } else {
-                        b'a'.saturating_add(hi.saturating_sub(10))
-                    };
-                }
-                if let Some(slot) = pair.get_mut(1) {
-                    *slot = if lo < 10 {
-                        b'0'.saturating_add(lo)
-                    } else {
-                        b'a'.saturating_add(lo.saturating_sub(10))
-                    };
-                }
-                rilu_murky::serial_write(&pair);
-            }
-            rilu_murky::serial_write(b"\n");
-            done = true;
-            break;
-        }
-    }
-    if !done {
-        rilu_murky::serial_write(b"RILU-CACHE-MISS\n");
-    }
 }
 
 /// Guest proof for the `kmod_stop` refusal predicate (ADR-0012):

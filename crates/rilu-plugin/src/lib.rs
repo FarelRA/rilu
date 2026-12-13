@@ -357,6 +357,10 @@ pub trait HostBackend {
     /// `UNSUPPORTED` without `DEVICE_INFO`, `NOT_FOUND` when no
     /// 64-bit region is queued.
     fn shared_cache_slide(&self, token: u32) -> Result<u32>;
+    /// Dyld shared cache header/module summary (ABI 1.9).
+    /// # Errors
+    /// `UNSUPPORTED` without `DEVICE_INFO`, `NOT_FOUND`, `IO`.
+    fn shared_cache_info(&self, token: u32) -> Result<SharedCacheInfo>;
     /// Read-only EFI runtime variable; returns bytes written.
     /// # Errors
     /// `UNSUPPORTED` without `EFI_RUNTIME`, `NOT_FOUND`, `INVALID_ARGUMENT`.
@@ -520,6 +524,23 @@ pub type VmSharedRegionSlideCallback = fn(
     sr_file_control: usize,
     prot: u32,
 ) -> i32;
+
+/// Safe mirror of the ABI shared-cache summary (ABI 1.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SharedCacheInfo {
+    /// Number of mappings in the cache file header.
+    pub mapping_count: u32,
+    /// Number of image-text entries.
+    pub images_count: u32,
+    /// Unslid address of dyld's mach header in cache.
+    pub dyld_in_cache_mh: u64,
+    /// File offset of the code-signature blob.
+    pub code_signature_offset: u64,
+    /// Unslid load address of libsystem `__TEXT`.
+    pub libsystem_load_address: u64,
+    /// libsystem `__TEXT` segment size.
+    pub libsystem_text_size: u32,
+}
 
 /// Plugin-facing context. Valid for one callback invocation.
 pub struct Context<'a> {
@@ -696,6 +717,13 @@ impl<'a> Context<'a> {
     /// `UNSUPPORTED` without `DEVICE_INFO`, `NOT_FOUND`.
     pub fn shared_cache_slide(&self) -> Result<u32> {
         self.backend.shared_cache_slide(self.token)
+    }
+
+    /// Shared-cache summary (see [`HostBackend::shared_cache_info`]).
+    /// # Errors
+    /// `UNSUPPORTED` without `DEVICE_INFO`, `NOT_FOUND`, `IO`.
+    pub fn shared_cache_info(&self) -> Result<SharedCacheInfo> {
+        self.backend.shared_cache_info(self.token)
     }
 
     /// Read an EFI runtime variable into `out`; returns bytes written.
@@ -908,7 +936,7 @@ pub mod prelude {
         HOOK_CS_VALIDATE_PAGE, HOOK_CS_VALIDATE_RANGE, HOOK_IO_SERVICE_COPY_EXISTING_SERVICES,
         HOOK_VM_SHARED_REGION_SLIDE, HookHandle, IoFramebufferInitFbCallback,
         IoFramebufferInitFbOrig, KEXT_HOOK_IOFRAMEBUFFER_INITFB, KextId, KextInfo, Patch, PatchId,
-        Plugin, PluginMeta, PluginToken, ProcessEvent, Result, Status, SymbolId,
+        Plugin, PluginMeta, PluginToken, ProcessEvent, Result, SharedCacheInfo, Status, SymbolId,
         VmSharedRegionSlideCallback, VmSharedRegionSlideOrig,
     };
 }

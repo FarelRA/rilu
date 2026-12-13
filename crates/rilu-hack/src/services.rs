@@ -234,6 +234,101 @@ pub fn shared_cache_slide(token: u32) -> Result<u32, Status> {
     Err(Status::NOT_FOUND)
 }
 
+/// Dyld cache file candidates, cryptex first (guest-proven path
+/// on Tahoe; plain path covers pre-cryptex layouts).
+const CACHE_PATHS: &[&core::ffi::CStr] = &[
+    c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64",
+    c"/System/Library/dyld/dyld_shared_cache_x86_64",
+];
+/// Install path resolved by the groundwork service.
+const LIBSYSTEM_PATH: &[u8] = b"/usr/lib/libSystem.B.dylib";
+
+fn cache_read(path: &core::ffi::CStr, offset: i64, out: &mut [u8]) -> Option<usize> {
+    rilu_murky::read_file_at(path, offset, out).ok()
+}
+
+/// Shared-cache header/module summary (ABI 1.9, ABI 1.1
+/// groundwork): reads the cache file header + mappings, then
+/// resolves libsystem's `__TEXT` range by install path.
+/// # Errors
+/// `UNSUPPORTED` without `DEVICE_INFO`; `NOT_FOUND` when no
+/// candidate cache file exists or libsystem is absent; `IO` on
+/// short reads or parse failure.
+pub fn shared_cache_info(token: u32) -> Result<rilu_abi::SharedCacheInfoV1, Status> {
+    require_cap(token, rilu_abi::CAP_DEVICE_INFO)?;
+    let mut head = [0u8; 1024];
+    let mut path: Option<&core::ffi::CStr> = None;
+    for cand in CACHE_PATHS {
+        if cache_read(cand, 0, &mut head).is_some_and(|n| n >= rilu_pristine::cache::HEADER_MIN_LEN)
+        {
+            path = Some(cand);
+            break;
+        }
+    }
+    let Some(path) = path else {
+        return Err(Status::NOT_FOUND);
+    };
+    let Some(header) = rilu_pristine::cache::parse_header(&head) else {
+        return Err(Status::IO);
+    };
+    let map_off = usize::try_from(header.mapping_offset).map_err(|_| Status::IO)?;
+    let Some(map_bytes) = head.get(map_off..) else {
+        return Err(Status::IO);
+    };
+    let Some(mappings) = rilu_pristine::cache::parse_mappings(map_bytes, header.mapping_count)
+    else {
+        return Err(Status::IO);
+    };
+    if mappings.is_empty() {
+        return Err(Status::IO);
+    }
+    // Image-text array: count is parser-capped at read time by
+    // the header sanity bound; allocate exactly the claimed size.
+    let img_count = usize::try_from(header.images_text_count).map_err(|_| Status::IO)?;
+    let img_bytes_len = img_count.checked_mul(32).ok_or(Status::IO)?;
+    let mut img_bytes = alloc::vec![0u8; img_bytes_len];
+    let img_off = i64::try_from(header.images_text_offset).map_err(|_| Status::IO)?;
+    match cache_read(path, img_off, &mut img_bytes) {
+        Some(n) if n >= img_bytes_len => {}
+        _ => return Err(Status::IO),
+    }
+    let img_count_u32 = u32::try_from(header.images_text_count).map_err(|_| Status::IO)?;
+    let Some(images) = rilu_pristine::cache::parse_images_text(&img_bytes, img_count_u32) else {
+        return Err(Status::IO);
+    };
+    let mut found: Option<(u64, u32)> = None;
+    let mut path_buf = [0u8; 256];
+    for img in &images {
+        let poff = i64::from(img.path_offset);
+        let Some(n) = cache_read(path, poff, &mut path_buf) else {
+            continue;
+        };
+        let text = path_buf.get(..n).unwrap_or(&[]);
+        let text = match text.iter().position(|b| *b == 0) {
+            Some(z) => text.get(..z).unwrap_or(&[]),
+            None => text,
+        };
+        if text == LIBSYSTEM_PATH {
+            found = Some((img.load_address, img.text_segment_size));
+            break;
+        }
+    }
+    let Some((lib_addr, lib_size)) = found else {
+        return Err(Status::NOT_FOUND);
+    };
+    Ok(rilu_abi::SharedCacheInfoV1 {
+        size: 48,
+        abi: rilu_abi::RILU_ABI_VERSION,
+        mapping_count: header.mapping_count,
+        images_count: img_count_u32,
+        dyld_in_cache_mh: header.dyld_in_cache_mh,
+        code_signature_offset: header.code_signature_offset,
+        libsystem_load_address: lib_addr,
+        libsystem_text_size: lib_size,
+        reserved: 0,
+    })
+}
+
 /// EFI variable read (`EFI_RUNTIME`, read-only in v1).
 /// # Errors
 /// Policy/backend `Status` (see module docs).
