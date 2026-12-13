@@ -654,6 +654,8 @@ extern "C" fn shim_ioframebuffer_initfb(orig: usize, slot: usize, this: usize) -
 
 /// First-fire flag for the page shim (serial marker once per boot).
 static HOOKPAGE_FIRED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Page-shim invocation counter (spaced HOOKPAGE-FIRED writes).
+static PAGE_CALL_COUNT: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 /// First-edit flag for the page shim (serial marker once per boot).
 static HOOKPAGE_EDITED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
@@ -824,7 +826,12 @@ extern "C" fn shim_cs_validate_page(
         unsafe { orig_target(vp, pager, offset, data, validated, tainted, nx) };
         return;
     }
-    if !HOOKPAGE_FIRED.swap(true, core::sync::atomic::Ordering::AcqRel) {
+    // Spaced retries (calls 1/100/500): single serial writes are
+    // occasionally garbled by concurrent writers (guest-proven).
+    let page_call_no = PAGE_CALL_COUNT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    if !HOOKPAGE_FIRED.swap(true, core::sync::atomic::Ordering::AcqRel)
+        || matches!(page_call_no, 100 | 500)
+    {
         rilu_murky::serial_write(b"HOOKPAGE-FIRED\n");
     }
     // Resolve the vnode path through the host helper (ABI 1.3),
