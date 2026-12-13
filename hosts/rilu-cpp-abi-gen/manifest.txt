@@ -25,3 +25,4 @@ hook io_service_copy_existing_services _ZN9IOService20copyExistingServicesEP12OS
 # kext-hook format: kext-hook <rust_name> <mangled> <sig_id> <kext_bundle_id>
 kext-hook ioframebuffer_initfb __ZN13IOFramebuffer6initFBEv ioframebuffer_initfb com.apple.iokit.IOGraphicsFamily
 hook vm_shared_region_slide _vm_shared_region_slide vm_shared_region_slide
+hook cs_validate_page_at _cs_validate_page cs_validate_page

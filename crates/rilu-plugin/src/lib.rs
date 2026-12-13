@@ -427,6 +427,9 @@ pub const HOOK_IO_SERVICE_COPY_EXISTING_SERVICES: u32 = 2;
 /// Kernel-scope hook id for `vm_shared_region_slide` (ABI 1.1
 /// user-patcher groundwork: shared-cache slide capture).
 pub const HOOK_VM_SHARED_REGION_SLIDE: u32 = 3;
+/// Kernel-scope hook id for offset-aware `cs_validate_page`
+/// (same target as id 1; callback also receives pager offset).
+pub const HOOK_CS_VALIDATE_PAGE_AT: u32 = 4;
 /// Kext-scope hook id for `IOFramebuffer::initFB` in
 /// `com.apple.iokit.IOGraphicsFamily` (`WhateverGreen`
 /// `wrapFramebufferInit` route, ABI 1.6).
@@ -457,6 +460,25 @@ pub type CsValidateRangeCallback = fn(
 /// The `data` slice must be the one the callback received (the shim
 /// forwards its pointer); the out-params are passed through verbatim.
 pub type CsValidatePageOrig<'a> = &'a dyn Fn(&mut [u8], *mut i32, *mut i32, *mut i32);
+
+/// Call-original handle for offset-aware `cs_validate_page`
+/// hooks (same convention as [`CsValidatePageOrig`]).
+pub type CsValidatePageAtOrig<'a> = CsValidatePageOrig<'a>;
+
+/// Offset-aware `cs_validate_page` callback: like
+/// [`CsValidatePageCallback`] but also receives the pager page
+/// `offset` (file offset within the validated object), enabling
+/// module-range gating inside the callback.
+pub type CsValidatePageAtCallback = fn(
+    arg: usize,
+    orig: CsValidatePageAtOrig<'_>,
+    offset: u64,
+    path: &str,
+    data: &mut [u8],
+    validated: *mut i32,
+    tainted: *mut i32,
+    nx: *mut i32,
+) -> u32;
 
 /// Typed `cs_validate_page` hook callback (author-safe, BigSur+):
 /// the shim resolves the vnode path (`vn_getpath`) and hands over
@@ -842,6 +864,27 @@ impl<'a> Context<'a> {
         Ok(HookHandle(handle))
     }
 
+    /// Create (disabled) an offset-aware `cs_validate_page` hook
+    /// (kernel scope; same target as `hook_cs_validate_page`, but
+    /// the callback also receives the pager page offset).
+    /// # Errors
+    /// `UNSUPPORTED` without `KERNEL_PATCH`, `INVALID_ARGUMENT`
+    /// for an unrelocatable prologue.
+    #[allow(clippy::as_conversions)] // fn ptr -> usize is the ABI-native form
+    pub fn hook_cs_validate_page_at(
+        &self,
+        callback: CsValidatePageAtCallback,
+        arg: usize,
+    ) -> Result<HookHandle> {
+        let handle = self.backend.hook_create(
+            self.token,
+            HOOK_CS_VALIDATE_PAGE_AT,
+            callback as *const () as usize,
+            arg,
+        )?;
+        Ok(HookHandle(handle))
+    }
+
     /// Create (disabled) a `vm_shared_region_slide` hook
     /// (kernel scope, ABI 1.1 groundwork: shared-cache slide
     /// capture for the future user patcher).
@@ -935,9 +978,10 @@ pub trait Plugin: Sized {
 pub mod prelude {
     pub use super::rilu_plugin;
     pub use super::{
-        Context, CopyExistingServicesCallback, CopyExistingServicesOrig, CsValidatePageCallback,
-        CsValidatePageOrig, CsValidateRangeCallback, CsValidateRangeOrig, DeviceValue,
-        HOOK_CS_VALIDATE_PAGE, HOOK_CS_VALIDATE_RANGE, HOOK_IO_SERVICE_COPY_EXISTING_SERVICES,
+        Context, CopyExistingServicesCallback, CopyExistingServicesOrig, CsValidatePageAtCallback,
+        CsValidatePageAtOrig, CsValidatePageCallback, CsValidatePageOrig, CsValidateRangeCallback,
+        CsValidateRangeOrig, DeviceValue, HOOK_CS_VALIDATE_PAGE, HOOK_CS_VALIDATE_PAGE_AT,
+        HOOK_CS_VALIDATE_RANGE, HOOK_IO_SERVICE_COPY_EXISTING_SERVICES,
         HOOK_VM_SHARED_REGION_SLIDE, HookHandle, IoFramebufferInitFbCallback,
         IoFramebufferInitFbOrig, KEXT_HOOK_IOFRAMEBUFFER_INITFB, KextId, KextInfo, Patch, PatchId,
         Plugin, PluginMeta, PluginToken, ProcessEvent, Result, SharedCacheInfo, Status, SymbolId,

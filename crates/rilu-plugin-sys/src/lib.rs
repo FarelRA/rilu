@@ -328,6 +328,12 @@ fn shim_addr() -> usize {
     shim_cs_validate_range as *const () as usize
 }
 
+/// `SysV` address of the offset-aware `cs_validate_page` shim.
+#[allow(clippy::as_conversions)] // fn ptr -> usize is the ABI representation
+fn shim_addr_page_at() -> usize {
+    shim_cs_validate_page_at as *const () as usize
+}
+
 /// `SysV` address of the `cs_validate_page` shim (detour target).
 #[allow(clippy::as_conversions)] // fn ptr -> usize is the ABI representation
 fn shim_addr_page() -> usize {
@@ -865,6 +871,103 @@ fn memo_release() {
 /// path beyond the memoized resolution (see memo notes above);
 /// serial markers fire once per boot.
 #[allow(clippy::too_many_arguments)] // mirrors target signature + shim args
+/// Offset-aware variant of the `cs_validate_page` shim (hook id
+/// 4): identical discipline, but the author callback also
+/// receives the pager page `offset` for module-range gating.
+extern "C" fn shim_cs_validate_page_at(
+    orig: usize,
+    slot: usize,
+    vp: usize,
+    pager: usize,
+    offset: u64,
+    data: *mut u8,
+    validated: *mut i32,
+    tainted: *mut i32,
+    nx: *mut i32,
+) {
+    let (cb_addr, user_arg) = match (HOOK_SLOT_CB.get(slot), HOOK_SLOT_ARG.get(slot)) {
+        (Some(cb), Some(a)) => (
+            cb.load(core::sync::atomic::Ordering::Acquire),
+            a.load(core::sync::atomic::Ordering::Acquire),
+        ),
+        _ => (0, 0),
+    };
+    // SAFETY: orig is the host-built trampoline (relocated prologue +
+    // jump back); calling it with the target's own args is sound.
+    let orig_target: unsafe extern "C" fn(
+        usize,
+        usize,
+        u64,
+        *mut u8,
+        *mut i32,
+        *mut i32,
+        *mut i32,
+    ) = unsafe {
+        core::mem::transmute::<
+            usize,
+            unsafe extern "C" fn(usize, usize, u64, *mut u8, *mut i32, *mut i32, *mut i32),
+        >(orig)
+    };
+    if cb_addr == 0 || data.is_null() {
+        // SAFETY: per trampoline contract above.
+        unsafe { orig_target(vp, pager, offset, data, validated, tainted, nx) };
+        return;
+    }
+    // Spaced retries (calls 1/100/500): single serial writes are
+    // occasionally garbled by concurrent writers (guest-proven).
+    let page_call_no = PAGE_CALL_COUNT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    if !HOOKPAGE_FIRED.swap(true, core::sync::atomic::Ordering::AcqRel)
+        || matches!(page_call_no, 100 | 500)
+    {
+        rilu_murky::serial_write(b"HOOKPAGE-FIRED\n");
+    }
+    // Resolve the vnode path through the host helper (ABI 1.3),
+    // memoized per (vp, pager) in static bytes (no stack buffer:
+    // fault-path headroom is guest-proven tight). The memo lock
+    // stays held across the callback; contention falls back to
+    // the empty path (fail-closed, like a vn_getpath error).
+    let memo_len = memo_acquire_resolve(vp, pager);
+    let (path, memo_held) = match memo_len {
+        Some(len) => {
+            // SAFETY: memo lock held by this thread until
+            // `memo_release` after the callback; MEMO_BYTES is
+            // stable under the lock.
+            let bytes: &[u8] = unsafe { &*MEMO_BYTES.0.get() };
+            (
+                core::str::from_utf8(bytes.get(..len).unwrap_or(&[])).unwrap_or(""),
+                true,
+            )
+        }
+        None => ("", false),
+    };
+    // SAFETY: `data` is the kernel-validated page pointer with
+    // PAGE_SIZE bytes mapped for the duration of the target call
+    // (cs_validate_page contract; RestrictEvents mutates the same
+    // range via findAndReplace). The slice is handed to the author
+    // callback, which may call orig (same pointer) and edit bytes.
+    let page: &mut [u8] = unsafe { core::slice::from_raw_parts_mut(data, CS_PAGE_SIZE) };
+    let orig_fn = move |d: &mut [u8], v: *mut i32, t: *mut i32, n: *mut i32| {
+        // SAFETY: per trampoline contract above; d is the page slice
+        // the shim built from the target's own data pointer.
+        unsafe { orig_target(vp, pager, offset, d.as_mut_ptr(), v, t, n) };
+    };
+    let cb: rilu_plugin::CsValidatePageAtCallback =
+        // SAFETY: cb_addr came from a CsValidatePageCallback fn
+        // pointer registered through SysBackend::hook_create.
+        unsafe {
+            core::mem::transmute::<usize, rilu_plugin::CsValidatePageAtCallback>(cb_addr)
+        };
+    let edits = cb(
+        user_arg, &orig_fn, offset, path, page, validated, tainted, nx,
+    );
+    if memo_held {
+        memo_release();
+    }
+    if edits > 0 && !HOOKPAGE_EDITED.swap(true, core::sync::atomic::Ordering::AcqRel) {
+        rilu_murky::serial_write(b"HOOKPAGE-PATCHED\n");
+    }
+}
+
 extern "C" fn shim_cs_validate_page(
     orig: usize,
     slot: usize,
@@ -1559,6 +1662,10 @@ impl HostBackend for SysBackend {
             // vm_shared_region_slide (kernel scope, ABI 1.7 groundwork).
             let slot = hook_slot_claim(callback, arg).ok_or(Status::NO_MEMORY)?;
             (shim_addr_slide(), slot)
+        } else if hook_id == 4 {
+            // cs_validate_page_at (kernel scope, offset-aware).
+            let slot = hook_slot_claim(callback, arg).ok_or(Status::NO_MEMORY)?;
+            (shim_addr_page_at(), slot)
         } else {
             (callback, arg)
         };

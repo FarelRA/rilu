@@ -77,12 +77,17 @@ pub const HOOK_IO_SERVICE_COPY_EXISTING_SERVICES_SIG: &str = "io_service_copy_ex
 pub const HOOK_VM_SHARED_REGION_SLIDE_SYMBOL: &str = "_vm_shared_region_slide";
 pub const HOOK_VM_SHARED_REGION_SLIDE_SIG: &str = "vm_shared_region_slide";
 
+/// Hook `cs_validate_page_at` (`_cs_validate_page`) signature `cs_validate_page`.
+pub const HOOK_CS_VALIDATE_PAGE_AT_SYMBOL: &str = "_cs_validate_page";
+pub const HOOK_CS_VALIDATE_PAGE_AT_SIG: &str = "cs_validate_page";
+
 /// All curated hook target symbols, in hook-id order.
 pub const HOOK_TARGET_SYMBOLS: &[&str] = &[
     "_cs_validate_range",
     "_cs_validate_page",
     "_ZN9IOService20copyExistingServicesEP12OSDictionaryjj",
     "_vm_shared_region_slide",
+    "_cs_validate_page",
 ];
 // Kext-scoped hook registry (ADR-0014 extension): curated
 // runtime-resolved targets inside delivered kexts, in
