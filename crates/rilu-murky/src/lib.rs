@@ -2234,6 +2234,62 @@ fn vfs_read_at(
     Ok(done)
 }
 
+/// Host-mock stub for [`read_file_at`].
+/// # Errors
+/// Always `UNSUPPORTED` under host-mock.
+#[cfg(feature = "host-mock")]
+pub fn read_file_at(
+    _path: &core::ffi::CStr,
+    _offset: i64,
+    _out: &mut [u8],
+) -> Result<usize, rilu_abi::Status> {
+    Err(rilu_abi::Status::UNSUPPORTED)
+}
+
+/// Read up to `out.len()` bytes at `offset` from an absolute path
+/// via the vnode KPI. Thread context only (may sleep). Returns
+/// bytes read (short at EOF). Groundwork for dyld cache parsing
+/// (ABI 1.1): internal host use, not exposed to plugins directly.
+/// # Errors
+/// `INVALID_ARGUMENT` (negative offset), `NOT_FOUND`/`IO` from
+/// the vnode KPI, `NO_MEMORY` (uio creation).
+#[cfg(not(feature = "host-mock"))]
+pub fn read_file_at(
+    path: &core::ffi::CStr,
+    offset: i64,
+    out: &mut [u8],
+) -> Result<usize, rilu_abi::Status> {
+    use rilu_abi::Status;
+    if offset < 0 {
+        return Err(Status::INVALID_ARGUMENT);
+    }
+    // SAFETY: NULL template = running thread's context (Lilu pattern).
+    let ctx = unsafe { vfs_context_create(core::ptr::null_mut()) };
+    if ctx.is_null() {
+        return Err(Status::IO);
+    }
+    let mut vp: *mut c_void = core::ptr::null_mut();
+    // SAFETY: path is caller-provided NUL-terminated storage valid for
+    // the call; vp receives a looked-up vnode (iocount) on success.
+    let err = unsafe { vnode_lookup(path.as_ptr(), 0, &raw mut vp, ctx) };
+    if err != 0 || vp.is_null() {
+        // SAFETY: ctx from vfs_context_create above; released once.
+        unsafe { vfs_context_rele(ctx) };
+        return Err(if err != 0 {
+            errno_status(err)
+        } else {
+            Status::IO
+        });
+    }
+    let result = vfs_read_at(vp, ctx, offset, out.as_mut_ptr(), out.len());
+    // SAFETY: vp iocount from the successful lookup; dropped once.
+    unsafe { vnode_put(vp) };
+    // SAFETY: ctx from vfs_context_create above; released once after
+    // the vnode drop (Lilu ordering).
+    unsafe { vfs_context_rele(ctx) };
+    result
+}
+
 impl rilu_pristine::services::FileBackend for MurkyFileBackend {
     fn read(
         &self,
