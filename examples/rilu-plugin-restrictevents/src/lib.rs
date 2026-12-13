@@ -385,7 +385,10 @@ static DISK_TRIES: AtomicU32 = AtomicU32::new(0);
 fn gated_once(path: &str, data: &mut [u8]) {
     // DiskArbitrationAgent page: single-occurrence disk patch
     // on its own budget (does not starve on cache tries).
-    if path == PATH_DISKARB {
+    // Suffix match: on Tahoe the agent may validate under its
+    // cryptex path, so the exact Lilu-era path never fires
+    // (guest: no DISKSEEN in run 49140733580).
+    if path.ends_with("/DiskArbitrationAgent") {
         DISK_SEEN.store(true, Ordering::Release);
         if DISK_TRIES.load(Ordering::Acquire) >= DISK_MAX_TRIES {
             return;
