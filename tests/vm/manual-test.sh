@@ -141,6 +141,8 @@ grep -qx "RILU-KSTOP-REVERTED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # example-plugin SDK probe at Phase B.
 grep -qx "RILU-OSBOOL-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "PLUGIN-OSBOOL-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# Device-write kind coverage (String/Number/Bool round-trips).
+grep -qx "PLUGIN-DEVSET-KINDS-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # WhateverGreen agdpmod lookup patch (M5): pikera-gated like the
 # NVRAM-write policy — patched only with agdpmod=pikera, the
 # AGDPolicy delivery itself is always required when loaded.
