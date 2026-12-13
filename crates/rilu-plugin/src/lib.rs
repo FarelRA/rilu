@@ -351,6 +351,12 @@ pub trait HostBackend {
     /// `UNSUPPORTED` without `DEVICE_INFO`, `NOT_FOUND` when the
     /// console vinfo is unavailable.
     fn fb_capture(&self, token: u32) -> Result<u64>;
+    /// Deterministic shared-cache slide read (ABI 1.8, ABI 1.1
+    /// groundwork); typically 0 on Intel.
+    /// # Errors
+    /// `UNSUPPORTED` without `DEVICE_INFO`, `NOT_FOUND` when no
+    /// 64-bit region is queued.
+    fn shared_cache_slide(&self, token: u32) -> Result<u32>;
     /// Read-only EFI runtime variable; returns bytes written.
     /// # Errors
     /// `UNSUPPORTED` without `EFI_RUNTIME`, `NOT_FOUND`, `INVALID_ARGUMENT`.
@@ -682,6 +688,14 @@ impl<'a> Context<'a> {
     /// `UNSUPPORTED` without `DEVICE_INFO`, `NOT_FOUND`.
     pub fn fb_capture(&self) -> Result<u64> {
         self.backend.fb_capture(self.token)
+    }
+
+    /// Deterministic shared-cache slide (see
+    /// [`HostBackend::shared_cache_slide`]).
+    /// # Errors
+    /// `UNSUPPORTED` without `DEVICE_INFO`, `NOT_FOUND`.
+    pub fn shared_cache_slide(&self) -> Result<u32> {
+        self.backend.shared_cache_slide(self.token)
     }
 
     /// Read an EFI runtime variable into `out`; returns bytes written.

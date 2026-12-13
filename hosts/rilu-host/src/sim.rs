@@ -676,6 +676,11 @@ impl HostBackend for Sim {
         Err(Status::NOT_FOUND)
     }
 
+    fn shared_cache_slide(&self, token: u32) -> Result<u32, Status> {
+        self.require(token, rilu_abi::CAP_DEVICE_INFO)?;
+        Ok(0)
+    }
+
     fn efi_variable(&self, token: u32, name: &str, out: &mut [u8]) -> Result<usize, Status> {
         self.require(token, rilu_abi::CAP_EFI_RUNTIME)?;
         let st = self.state.borrow();

@@ -168,6 +168,67 @@ pub fn fb_capture(token: u32) -> Result<u64, Status> {
     Ok(total)
 }
 
+/// `vm_shared_region` field offsets, measured from the guest
+/// queue dump (2026-12-13, Tahoe): `sr_ref_count` at 0, `sr_slide`
+/// at 4, `sr_q` chain at 8 (next pointer at +8), `sr_cpu_type` at
+/// 0x20, `sr_base_address` at 0x40.
+const SR_SLIDE_OFF: u64 = 4;
+const SR_QUEUE_NEXT_OFF: u64 = 8;
+const SR_CPU_TYPE_OFF: u64 = 0x20;
+/// `CPU_TYPE_X86_64` (`CPU_TYPE_X86 | CPU_ARCH_ABI64`).
+const CPU_TYPE_X86_64: u32 = 0x0100_0007;
+
+/// Deterministic shared-cache slide read (ABI 1.8, ABI 1.1
+/// groundwork): walk `vm_shared_region_queue` for the 64-bit
+/// region and report its `sr_slide`. Gated on `DEVICE_INFO`
+/// (groundwork read service; the reserved user-patch capability
+/// bit stays reserved for the actual patch operations).
+/// # Errors
+/// `UNSUPPORTED` without the capability; `NOT_FOUND` when no
+/// 64-bit region is queued; backend statuses propagate.
+pub fn shared_cache_slide(token: u32) -> Result<u32, Status> {
+    require_cap(token, rilu_abi::CAP_DEVICE_INFO)?;
+    let queue_addr = with_host(|state: &mut crate::HostState| -> Result<u64, Status> {
+        let image = state.image.as_ref().ok_or(Status::NOT_FOUND)?;
+        let table = state.symbols.as_ref().ok_or(Status::NOT_FOUND)?;
+        Ok(table.resolve(image, &["_vm_shared_region_queue"])?.addr)
+    })?;
+    let read_u32_at = |addr: u64| -> Result<u32, Status> {
+        let mut buf = [0u8; 4];
+        KernelMemory.read_bytes(addr, &mut buf)?;
+        Ok(u32::from_le_bytes(buf))
+    };
+    let read_u64_at = |addr: u64| -> Result<u64, Status> {
+        let mut buf = [0u8; 8];
+        KernelMemory.read_bytes(addr, &mut buf)?;
+        Ok(u64::from_le_bytes(buf))
+    };
+    let mut entry = read_u64_at(queue_addr)?;
+    for _ in 0..8u32 {
+        if entry == 0 || entry == queue_addr {
+            break;
+        }
+        let cpu_type = read_u32_at(
+            entry
+                .checked_add(SR_CPU_TYPE_OFF)
+                .ok_or(Status::INVALID_ARGUMENT)?,
+        )?;
+        if cpu_type == CPU_TYPE_X86_64 {
+            return read_u32_at(
+                entry
+                    .checked_add(SR_SLIDE_OFF)
+                    .ok_or(Status::INVALID_ARGUMENT)?,
+            );
+        }
+        entry = read_u64_at(
+            entry
+                .checked_add(SR_QUEUE_NEXT_OFF)
+                .ok_or(Status::INVALID_ARGUMENT)?,
+        )?;
+    }
+    Err(Status::NOT_FOUND)
+}
+
 /// EFI variable read (`EFI_RUNTIME`, read-only in v1).
 /// # Errors
 /// Policy/backend `Status` (see module docs).

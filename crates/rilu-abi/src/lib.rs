@@ -18,7 +18,7 @@
 /// imports `RILU_HOST_API_V2`, which a v1 host does not export).
 pub const RILU_ABI_MAJOR: u16 = 1;
 /// ABI minor version. Append-only within 1.x.
-pub const RILU_ABI_MINOR: u16 = 7;
+pub const RILU_ABI_MINOR: u16 = 8;
 
 /// The ABI version this crate describes.
 pub const RILU_ABI_VERSION: AbiVersion = AbiVersion {
@@ -794,6 +794,10 @@ pub struct UserApiV1 {
     pub patch: Option<unsafe extern "C" fn(u32, *const UserPatchRequestV1, *mut u32) -> Status>,
     /// Reserved; returns `UNSUPPORTED` in v1.
     pub revert: Option<unsafe extern "C" fn(u32, u32) -> Status>,
+    /// Deterministic shared-cache slide read (@since 1.8, ABI 1.1
+    /// groundwork): resolves the 64-bit shared region from the
+    /// kernel queue and reports its slide (typically 0 on Intel).
+    pub shared_cache_slide: Option<unsafe extern "C" fn(u32, *mut u32) -> Status>,
 }
 
 /// Device sub-table (size 32, @since 1.0; `set_property` @since 1.5;
@@ -956,7 +960,7 @@ pub struct HostApiV1 {
 const _: () = {
     use core::mem::{align_of, offset_of, size_of};
 
-    assert!(RILU_ABI_MAJOR == 1 && RILU_ABI_MINOR == 7);
+    assert!(RILU_ABI_MAJOR == 1 && RILU_ABI_MINOR == 8);
     assert!(size_of::<KmodInfo>() == 196);
     assert!(align_of::<KmodInfo>() == 4);
     assert!(offset_of!(KmodInfo, start) == 180);
@@ -1013,7 +1017,7 @@ const _: () = {
     assert!(offset_of!(SymbolApiV1, symbol_size) == 32);
     assert!(size_of::<PatchApiV1>() == 40);
     assert!(size_of::<KextApiV1>() == 32);
-    assert!(size_of::<UserApiV1>() == 24);
+    assert!(size_of::<UserApiV1>() == 32);
     assert!(size_of::<DeviceApiV1>() == 32);
     assert!(size_of::<EfiApiV1>() == 16);
     assert!(size_of::<NvramApiV1>() == 24);
@@ -1075,10 +1079,10 @@ mod tests {
 
     #[test]
     fn abi_compatibility_matrix() {
-        let host = AbiVersion { major: 1, minor: 7 };
+        let host = AbiVersion { major: 1, minor: 8 };
         assert!(AbiVersion { major: 1, minor: 0 }.is_compatible_with(host));
-        assert!(AbiVersion { major: 1, minor: 7 }.is_compatible_with(host));
-        assert!(!AbiVersion { major: 1, minor: 8 }.is_compatible_with(host));
+        assert!(AbiVersion { major: 1, minor: 8 }.is_compatible_with(host));
+        assert!(!AbiVersion { major: 1, minor: 9 }.is_compatible_with(host));
         assert!(!AbiVersion { major: 2, minor: 0 }.is_compatible_with(host));
         assert!(!AbiVersion { major: 0, minor: 9 }.is_compatible_with(host));
     }
