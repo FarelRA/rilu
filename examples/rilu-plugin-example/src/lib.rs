@@ -38,6 +38,7 @@ pub struct Example {
     patched: bool,
     hook: Option<HookHandle>,
     slide_hook: Option<HookHandle>,
+    slide_read_done: bool,
 }
 
 /// `vm_shared_region_slide` count-and-call-original hook
@@ -116,13 +117,6 @@ impl Plugin for Example {
                 Err(_) => ctx.log_info("PLUGIN-SLIDE-ARMFAIL"),
             },
             Err(_) => ctx.log_info("PLUGIN-SLIDE-ARMFAIL"),
-        }
-        match ctx.shared_cache_slide() {
-            Ok(_) => ctx.log_info("PLUGIN-SLIDE-READ-OK"),
-            Err(Status::NOT_FOUND) => ctx.log_info("PLUGIN-SLIDE-READFAIL-NF"),
-            Err(Status::UNSUPPORTED) => ctx.log_info("PLUGIN-SLIDE-READFAIL-UNS"),
-            Err(Status::INVALID_ARGUMENT) => ctx.log_info("PLUGIN-SLIDE-READFAIL-INV"),
-            Err(_) => ctx.log_info("PLUGIN-SLIDE-READFAIL-OTHER"),
         }
         // Typed-hook proof (ADR-0014): arm cs_validate_range count-and-
         // call-original. Shim logs HOOK-FIRED on first invocation.
@@ -268,6 +262,21 @@ impl Plugin for Example {
         // dependency (UUID included, see registry) before this call.
         // Serial mirror carries the bundle identifier verbatim.
         ctx.log_info(kext.identifier());
+        // Deterministic slide read (ABI 1.8): Phase-B context, by
+        // which time the 64-bit shared region is queued (Phase-A
+        // registration precedes first cache mapping).
+        if !self.slide_read_done {
+            self.slide_read_done = true;
+            match ctx.shared_cache_slide() {
+                Ok(_) => ctx.log_info("PLUGIN-SLIDE-READ-OK"),
+                Err(Status::NOT_FOUND) => ctx.log_info("PLUGIN-SLIDE-READFAIL-NF"),
+                Err(Status::UNSUPPORTED) => ctx.log_info("PLUGIN-SLIDE-READFAIL-UNS"),
+                Err(Status::INVALID_ARGUMENT) => {
+                    ctx.log_info("PLUGIN-SLIDE-READFAIL-INV");
+                }
+                Err(_) => ctx.log_info("PLUGIN-SLIDE-READFAIL-OTHER"),
+            }
+        }
         if kext.uuid().iter().any(|b| *b != 0) {
             ctx.log_info("PLUGIN-KEVT-UUIDNZ");
         }
