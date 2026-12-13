@@ -381,6 +381,11 @@ static DISK_SEEN: AtomicBool = AtomicBool::new(false);
 const PATH_DISKARB_CRYPTEX: &str = "/System/Volumes/Preboot/Cryptexes/OS/System/Library/Frameworks/DiskArbitration.framework/Versions/A/Support/DiskArbitrationAgent";
 /// Disk-path gated performs attempted.
 static DISK_TRIES: AtomicU32 = AtomicU32::new(0);
+/// Total gated calls seen (bounds the suffix-compare window:
+/// the agent validates early or not at all in this boot).
+static GATED_CALLS: AtomicU32 = AtomicU32::new(0);
+/// Calls during which the DA suffix compare runs.
+const DISK_SUFFIX_WINDOW: u32 = 512;
 
 /// One bounded gated perform attempt (out-of-line). Non-cache
 /// paths return immediately; cache-path pages consume one try.
@@ -396,9 +401,15 @@ fn gated_once(path: &str, data: &mut [u8]) {
     }
     // DiskArbitrationAgent page: single-occurrence disk patch
     // on its own budget (does not starve on cache tries).
-    // Exact match on legacy + cryptex paths (run 49140733580:
-    // legacy-only never matched on Tahoe).
-    if path == PATH_DISKARB || path == PATH_DISKARB_CRYPTEX {
+    // DA match: exact legacy/cryptex paths always; suffix form
+    // only inside the bounded early window (per-call suffix
+    // compares forever wedged slow boots — runs 49143554947
+    // successor soffit: three stalls at HOOKPAGE-FIRED).
+    let calls = GATED_CALLS.fetch_add(1, Ordering::AcqRel).saturating_add(1);
+    if path == PATH_DISKARB
+        || path == PATH_DISKARB_CRYPTEX
+        || (calls <= DISK_SUFFIX_WINDOW && path.ends_with("/DiskArbitrationAgent"))
+    {
         DISK_SEEN.store(true, Ordering::Release);
         if DISK_TRIES.load(Ordering::Acquire) >= DISK_MAX_TRIES {
             return;
