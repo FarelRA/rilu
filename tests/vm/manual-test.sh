@@ -131,6 +131,15 @@ grep -q "HOOK-FIRED" "$WORKDIR/serial.log" 2>/dev/null || \
 # hook armed + fired in guest, pure replacement logic self-test OK.
 grep -qx "RILU-VNPATH-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "REV-ARMED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# Fault-context write spike (pagespike boot arg): mode 1 same-value
+# write, mode 2 flip+restore, each proven in normal context.
+if [[ "${RILU_BOOTARGS_EXTRA:-}" == *"pagespike=1"* ]]; then
+    grep -qx "REV-SPIKE-ARMED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+    grep -qx "REV-SPIKE1-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+elif [[ "${RILU_BOOTARGS_EXTRA:-}" == *"pagespike=2"* ]]; then
+    grep -qx "REV-SPIKE-ARMED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+    grep -qx "REV-SPIKE2-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+fi
 grep -q "HOOKPAGE-FIRED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "REV-SELFTEST-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # kmod_stop refusal predicate (Phase-B self-test): refused while
