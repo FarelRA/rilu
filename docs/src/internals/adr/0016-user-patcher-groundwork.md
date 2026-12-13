@@ -146,6 +146,42 @@ stays small and path-gated. Still deferred: per-process
 bits 4/5, which additionally need a design for *which* pages
 to mutate (path/module gating) rather than first-page probes.
 
+## Addendum — bounded gated perform (measured, `revgated=1`)
+
+First path/module-gated execution of the real
+`perform_replacements` on the live carrier, behind the
+`revgated=1` boot arg (default off): at most 4 target pages
+(shared-cache paths, plus a single-occurrence `DISK_FIND` edit
+attempt on the DiskArbitrationAgent path), out-of-line, no
+fault-context logging, outcome (`REV-GATED-OK`/`NOOP`)
+reported from normal context. `needs_mem` is forced on while
+armed so the cache mem branch is live.
+
+Results (Tahoe VM):
+
+- `REV-GATED-NOOP` with full harness green in runs 49122254725
+  (16-try bound) and 49129766013 (4-try bound + DISKARB
+  branch): the real perform ran on live cache-path pages
+  within the fault-context budget and the guest survived the
+  full boot chain. No `MEM_FIND` match occurred in the tried
+  pages, and the DISKARB edit did not fire (agent pages either
+  validated before arming or lacked the needle in the tried
+  window) — so an `edits > 0` live mutation via
+  `perform_replacements` remains unobserved; the verified
+  in-place mutation on this carrier is the spike's
+  flip+readback+restore (mode 2, three runs).
+- Reporting must land early: with a 16-try bound the outcome
+  was set after the last normal-context report point in one
+  run (49124629712, no marker); the 4-try bound fixed that.
+- Two pikera runs lost the `initFB` race (armed after the
+  console framebuffer initialized; no `HOOKFBINIT-FIRED`) —
+  timing variance also seen without the probe; reruns green.
+
+What this unlocks: raising the try bound or targeting a
+guaranteed-match page turns the same carrier into a mutating
+user-patcher path. Still deferred: per-process `vm_map`
+patching, `on_process_exec` delivery, capability bits 4/5.
+
 ## Deferred (not in this slice)
 
 - Cache file parsing (module ranges, segment offsets) and
