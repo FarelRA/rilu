@@ -276,6 +276,48 @@ impl Example {
         } else {
             ctx.log_info("PLUGIN-OSBOOL-MISS");
         }
+        // Device-write kind coverage (ABI 1.5): String/Number/Bool
+        // round-trips on the PCI0 entry (Data proven by WEG-FB).
+        // Writes persist for the boot (no unset primitive in v1).
+        let pci0 = "IOService:/AppleACPIPlatformExpert/PCI0";
+        let mut kinds_ok = true;
+        let str_ok = ctx
+            .device_set_property(pci0, "rilu-test-str", DeviceValue::Str("rilu"))
+            .is_ok()
+            && matches!(ctx.device_property(pci0, "rilu-test-str", &mut devbuf), Ok(n) if devbuf.get(..n) == Some(b"rilu".as_slice()));
+        if str_ok {
+            ctx.log_info("PLUGIN-DEVSET-STR-OK");
+        } else {
+            kinds_ok = false;
+            ctx.log_info("PLUGIN-DEVSET-STR-FAIL");
+        }
+        let num_ok = ctx
+            .device_set_property(
+                pci0,
+                "rilu-test-num",
+                DeviceValue::Number(0x1122_3344_5566_7788),
+            )
+            .is_ok()
+            && matches!(ctx.device_property(pci0, "rilu-test-num", &mut devbuf), Ok(n) if devbuf.get(..n) == Some(0x1122_3344_5566_7788u64.to_le_bytes().as_slice()));
+        if num_ok {
+            ctx.log_info("PLUGIN-DEVSET-NUM-OK");
+        } else {
+            kinds_ok = false;
+            ctx.log_info("PLUGIN-DEVSET-NUM-FAIL");
+        }
+        let bool_ok = ctx
+            .device_set_property(pci0, "rilu-test-bool", DeviceValue::Bool(true))
+            .is_ok()
+            && matches!(ctx.device_property(pci0, "rilu-test-bool", &mut devbuf), Ok(n) if devbuf.get(..n) == Some(1u64.to_le_bytes().as_slice()));
+        if bool_ok {
+            ctx.log_info("PLUGIN-DEVSET-BOOL-OK");
+        } else {
+            kinds_ok = false;
+            ctx.log_info("PLUGIN-DEVSET-BOOL-FAIL");
+        }
+        if kinds_ok {
+            ctx.log_info("PLUGIN-DEVSET-KINDS-OK");
+        }
     }
 
     fn nvram_write_probe(ctx: &mut Context<'_>) {
