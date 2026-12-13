@@ -182,6 +182,32 @@ guaranteed-match page turns the same carrier into a mutating
 user-patcher path. Still deferred: per-process `vm_map`
 patching, `on_process_exec` delivery, capability bits 4/5.
 
+## Addendum — DISKARB discrimination (negative result)
+
+Attempts to land an `edits > 0` mutation via the
+DiskArbitrationAgent path all failed to *observe* the agent
+while armed, across exact legacy path, exact cryptex path,
+and a bounded suffix window (512 calls): `REV-GATED-DISKSEEN`
+never appeared in any completed run (49140733580,
+49153896907, 49157219154, 49159990946). Candidate causes, in
+order of likelihood: the agent validates before Rilu arms;
+it validates under the shared-cache vnode path (memoized path
+= cache file, not the install path); or its pages lose the
+shim memo race and arrive with an empty path. The unbounded
+suffix form also wedged three boots at the same serial point
+(88 lines, `HOOKPAGE-FIRED` ×2) versus budget-first exact
+forms completing — per-call compares in the memo-lock window
+are not free under emulation, hence the bounded window.
+
+Status of the edits>0 goal: **unobserved**. Verified live
+mutation on this carrier remains the spike's
+flip+readback+restore (mode 2). The gated `perform_replacements`
+execution itself is guest-proven repeatedly (`REV-GATED-NOOP`
+full-green in 49122254725, 49129766013, 49140733580,
+49153896907). A future attempt needs page identity inside the
+callback (shim-delivered pager offset) rather than path
+matching, or a target known to validate post-arm.
+
 ## Deferred (not in this slice)
 
 - Cache file parsing (module ranges, segment offsets) and
