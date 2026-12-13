@@ -368,13 +368,13 @@ static GATED_TRIES: AtomicU32 = AtomicU32::new(0);
 static GATED_OUTCOME: AtomicU32 = AtomicU32::new(0);
 /// Maximum gated performs (bounds live-path scan cost).
 const GATED_MAX_TRIES: u32 = 4;
-/// Separate DiskArbitrationAgent page budget: the agent's
+/// Separate `DiskArbitrationAgent` page budget: the agent's
 /// `__TEXT` validates page-by-page at exec, and the disk needle
 /// may sit beyond the first pages (cache tries must not starve
 /// it — the shared budget exhausted before DA ever validated
 /// in run 49124629712's successor measurement).
 const DISK_MAX_TRIES: u32 = 128;
-/// DiskArbitrationAgent pages seen while armed.
+/// `DiskArbitrationAgent` pages seen while armed.
 static DISK_SEEN: AtomicBool = AtomicBool::new(false);
 /// Disk-path gated performs attempted.
 static DISK_TRIES: AtomicU32 = AtomicU32::new(0);
