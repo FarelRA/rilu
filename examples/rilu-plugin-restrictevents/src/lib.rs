@@ -368,32 +368,45 @@ static GATED_TRIES: AtomicU32 = AtomicU32::new(0);
 static GATED_OUTCOME: AtomicU32 = AtomicU32::new(0);
 /// Maximum gated performs (bounds live-path scan cost).
 const GATED_MAX_TRIES: u32 = 4;
+/// Separate `DiskArbitrationAgent` page budget: the agent's
+/// `__TEXT` validates page-by-page at exec, and the disk needle
+/// may sit beyond the first pages (cache tries must not starve
+/// it — the shared budget exhausted before DA ever validated
+/// in run 49124629712's successor measurement).
+const DISK_MAX_TRIES: u32 = 128;
+/// `DiskArbitrationAgent` pages seen while armed.
+static DISK_SEEN: AtomicBool = AtomicBool::new(false);
+/// Disk-path gated performs attempted.
+static DISK_TRIES: AtomicU32 = AtomicU32::new(0);
 
 /// One bounded gated perform attempt (out-of-line). Non-cache
 /// paths return immediately; cache-path pages consume one try.
 #[inline(never)]
 fn gated_once(path: &str, data: &mut [u8]) {
-    if GATED_TRIES.load(Ordering::Acquire) >= GATED_MAX_TRIES {
-        return;
-    }
-    // DiskArbitrationAgent page: single-occurrence disk patch.
-    // Bounded to one mutation so the probe cannot rewrite the
-    // daemon beyond the first expected site.
+    // DiskArbitrationAgent page: single-occurrence disk patch
+    // on its own budget (does not starve on cache tries).
     if path == PATH_DISKARB {
+        DISK_SEEN.store(true, Ordering::Release);
+        if DISK_TRIES.load(Ordering::Acquire) >= DISK_MAX_TRIES {
+            return;
+        }
         let cfg = snapshot_config();
         if cfg.enable_disk
             && let Some(at) = data.windows(DISK_FIND.len()).position(|w| w == DISK_FIND)
             && let Some(slot) = data.get_mut(at..at.saturating_add(DISK_REPL.len()))
         {
             slot.copy_from_slice(DISK_REPL);
-            GATED_TRIES.store(GATED_MAX_TRIES, Ordering::Release);
+            DISK_TRIES.store(DISK_MAX_TRIES, Ordering::Release);
             GATED_OUTCOME.store(1, Ordering::Release);
         } else {
-            let tries = GATED_TRIES.fetch_add(1, Ordering::AcqRel).saturating_add(1);
-            if tries >= GATED_MAX_TRIES {
+            let tries = DISK_TRIES.fetch_add(1, Ordering::AcqRel).saturating_add(1);
+            if tries >= DISK_MAX_TRIES && GATED_OUTCOME.load(Ordering::Acquire) == 0 {
                 GATED_OUTCOME.store(2, Ordering::Release);
             }
         }
+        return;
+    }
+    if GATED_TRIES.load(Ordering::Acquire) >= GATED_MAX_TRIES {
         return;
     }
     if !is_shared_cache_path(path) {
@@ -404,7 +417,7 @@ fn gated_once(path: &str, data: &mut [u8]) {
     let edits = perform_replacements(path, data, &cfg);
     if edits > 0 {
         GATED_OUTCOME.store(1, Ordering::Release);
-    } else if tries >= GATED_MAX_TRIES {
+    } else if tries >= GATED_MAX_TRIES && !DISK_SEEN.load(Ordering::Acquire) {
         GATED_OUTCOME.store(2, Ordering::Release);
     }
 }
@@ -583,6 +596,9 @@ impl Plugin for RestrictEvents {
     }
 
     fn on_kext_loaded(&mut self, ctx: &mut Context<'_>, _kext: &KextInfo<'_>) -> Result<()> {
+        if DISK_SEEN.load(Ordering::Acquire) {
+            ctx.log_info("REV-GATED-DISKSEEN");
+        }
         match GATED_OUTCOME.load(Ordering::Acquire) {
             1 => ctx.log_info("REV-GATED-OK"),
             2 => ctx.log_info("REV-GATED-NOOP"),
@@ -592,6 +608,9 @@ impl Plugin for RestrictEvents {
     }
 
     fn on_user_ready(&mut self, ctx: &mut Context<'_>) -> Result<()> {
+        if DISK_SEEN.load(Ordering::Acquire) {
+            ctx.log_info("REV-GATED-DISKSEEN");
+        }
         match GATED_OUTCOME.load(Ordering::Acquire) {
             1 => ctx.log_info("REV-GATED-OK"),
             2 => ctx.log_info("REV-GATED-NOOP"),
