@@ -430,6 +430,23 @@ unsafe extern "C" fn kexts_uuid(token: u32, id: StrRef, out: *mut u8) -> Status 
     }
 }
 
+unsafe extern "C" fn user_shared_cache_info(
+    token: u32,
+    out: *mut rilu_abi::SharedCacheInfoV1,
+) -> Status {
+    if out.is_null() {
+        return Status::INVALID_ARGUMENT;
+    }
+    match rilu_hack::services::shared_cache_info(token) {
+        Ok(info) => {
+            // SAFETY: out checked non-null above; caller-provided storage.
+            unsafe { *out = info };
+            Status::OK
+        }
+        Err(e) => e,
+    }
+}
+
 unsafe extern "C" fn user_shared_cache_slide(token: u32, out: *mut u32) -> Status {
     if out.is_null() {
         return Status::INVALID_ARGUMENT;
@@ -720,11 +737,12 @@ pub static KEXT_API: rilu_abi::KextApiV1 = rilu_abi::KextApiV1 {
 };
 /// User sub-table (reserved; always `UNSUPPORTED`).
 pub static USER_API: rilu_abi::UserApiV1 = rilu_abi::UserApiV1 {
-    size: 32,
+    size: 40,
     abi: RILU_ABI_VERSION_CONST,
     patch: Some(user_patch),
     revert: Some(user_revert),
     shared_cache_slide: Some(user_shared_cache_slide),
+    shared_cache_info: Some(user_shared_cache_info),
 };
 /// Device sub-table.
 pub static DEVICE_API: rilu_abi::DeviceApiV1 = rilu_abi::DeviceApiV1 {

@@ -18,7 +18,7 @@
 /// imports `RILU_HOST_API_V2`, which a v1 host does not export).
 pub const RILU_ABI_MAJOR: u16 = 1;
 /// ABI minor version. Append-only within 1.x.
-pub const RILU_ABI_MINOR: u16 = 8;
+pub const RILU_ABI_MINOR: u16 = 9;
 
 /// The ABI version this crate describes.
 pub const RILU_ABI_VERSION: AbiVersion = AbiVersion {
@@ -798,6 +798,39 @@ pub struct UserApiV1 {
     /// groundwork): resolves the 64-bit shared region from the
     /// kernel queue and reports its slide (typically 0 on Intel).
     pub shared_cache_slide: Option<unsafe extern "C" fn(u32, *mut u32) -> Status>,
+    /// Dyld shared cache header/module summary (@since 1.9, ABI 1.1
+    /// groundwork): parses the cache file header + mappings and
+    /// resolves the libsystem `__TEXT` range by install path.
+    /// # Errors
+    /// `UNSUPPORTED` without `DEVICE_INFO`, `NOT_FOUND` when the
+    /// cache file or target image is absent, `IO` on read/parse
+    /// failure.
+    pub shared_cache_info: Option<unsafe extern "C" fn(u32, *mut SharedCacheInfoV1) -> Status>,
+}
+
+/// Shared-cache summary returned by
+/// [`UserApiV1::shared_cache_info`] (@since 1.9).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SharedCacheInfoV1 {
+    /// Struct size.
+    pub size: u32,
+    /// Table ABI.
+    pub abi: AbiVersion,
+    /// Number of mappings in the cache file header.
+    pub mapping_count: u32,
+    /// Number of image-text entries.
+    pub images_count: u32,
+    /// Unslid address of dyld's mach header in cache.
+    pub dyld_in_cache_mh: u64,
+    /// File offset of the code-signature blob.
+    pub code_signature_offset: u64,
+    /// Unslid load address of libsystem `__TEXT`.
+    pub libsystem_load_address: u64,
+    /// libsystem `__TEXT` segment size.
+    pub libsystem_text_size: u32,
+    /// Reserved padding (zero).
+    pub reserved: u32,
 }
 
 /// Device sub-table (size 32, @since 1.0; `set_property` @since 1.5;
@@ -960,7 +993,7 @@ pub struct HostApiV1 {
 const _: () = {
     use core::mem::{align_of, offset_of, size_of};
 
-    assert!(RILU_ABI_MAJOR == 1 && RILU_ABI_MINOR == 8);
+    assert!(RILU_ABI_MAJOR == 1 && RILU_ABI_MINOR == 9);
     assert!(size_of::<KmodInfo>() == 196);
     assert!(align_of::<KmodInfo>() == 4);
     assert!(offset_of!(KmodInfo, start) == 180);
@@ -1017,7 +1050,8 @@ const _: () = {
     assert!(offset_of!(SymbolApiV1, symbol_size) == 32);
     assert!(size_of::<PatchApiV1>() == 40);
     assert!(size_of::<KextApiV1>() == 32);
-    assert!(size_of::<UserApiV1>() == 32);
+    assert!(size_of::<UserApiV1>() == 40);
+    assert!(size_of::<SharedCacheInfoV1>() == 48);
     assert!(size_of::<DeviceApiV1>() == 32);
     assert!(size_of::<EfiApiV1>() == 16);
     assert!(size_of::<NvramApiV1>() == 24);
@@ -1079,10 +1113,16 @@ mod tests {
 
     #[test]
     fn abi_compatibility_matrix() {
-        let host = AbiVersion { major: 1, minor: 8 };
+        let host = AbiVersion { major: 1, minor: 9 };
         assert!(AbiVersion { major: 1, minor: 0 }.is_compatible_with(host));
-        assert!(AbiVersion { major: 1, minor: 8 }.is_compatible_with(host));
-        assert!(!AbiVersion { major: 1, minor: 9 }.is_compatible_with(host));
+        assert!(AbiVersion { major: 1, minor: 9 }.is_compatible_with(host));
+        assert!(
+            !AbiVersion {
+                major: 1,
+                minor: 10
+            }
+            .is_compatible_with(host)
+        );
         assert!(!AbiVersion { major: 2, minor: 0 }.is_compatible_with(host));
         assert!(!AbiVersion { major: 0, minor: 9 }.is_compatible_with(host));
     }

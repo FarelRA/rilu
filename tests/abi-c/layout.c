@@ -95,7 +95,8 @@ typedef struct kernel_api_v1 { uint32_t size; abi_version abi; void *os_version;
 typedef struct symbol_api_v1 { uint32_t size; abi_version abi; void *resolve; void *resolve_in_kext; void *read; void *symbol_size; } symbol_api_v1;
 typedef struct patch_api_v1 { uint32_t size; abi_version abi; void *apply; void *revert; void *revert_all; void *lookup; } patch_api_v1;
 typedef struct kext_api_v1 { uint32_t size; abi_version abi; void *version; void *is_loaded; void *uuid; } kext_api_v1;
-typedef struct user_api_v1 { uint32_t size; abi_version abi; void *patch; void *revert; void *shared_cache_slide; } user_api_v1;
+typedef struct user_api_v1 { uint32_t size; abi_version abi; void *patch; void *revert; void *shared_cache_slide; void *shared_cache_info; } user_api_v1;
+typedef struct shared_cache_info_v1 { uint32_t size; abi_version abi; uint32_t mapping_count; uint32_t images_count; uint64_t dyld_in_cache_mh; uint64_t code_signature_offset; uint64_t libsystem_load_address; uint32_t libsystem_text_size; uint32_t reserved; } shared_cache_info_v1;
 typedef struct device_api_v1 { uint32_t size; abi_version abi; void *get_property; void *set_property; void *fb_capture; } device_api_v1;
 typedef struct efi_api_v1 { uint32_t size; abi_version abi; void *get_variable; } efi_api_v1;
 typedef struct nvram_api_v1 { uint32_t size; abi_version abi; void *get; void *set; } nvram_api_v1;
@@ -130,7 +131,8 @@ _Static_assert(sizeof(host_api_v1) == 152, "host_api_v1 size");
 _Static_assert(sizeof(hook_api_v1) == 56, "hook_api_v1 size");
 _Static_assert(sizeof(patch_api_v1) == 40, "patch_api_v1 size");
 _Static_assert(sizeof(device_api_v1) == 32, "device_api_v1 size");
-_Static_assert(sizeof(user_api_v1) == 32, "user_api_v1 size");
+_Static_assert(sizeof(user_api_v1) == 40, "user_api_v1 size");
+_Static_assert(sizeof(shared_cache_info_v1) == 48, "shared_cache_info_v1 size");
 _Static_assert(offsetof(host_api_v1, hooks) == 144, "host_api_v1 hooks offset");
 _Static_assert(offsetof(host_api_v1, boot) == 136, "host_api_v1 boot offset");
 _Static_assert(sizeof(plugin_descriptor_v1) == 184, "descriptor size");
@@ -147,7 +149,7 @@ int main(void) {
     P(plugin_descriptor_v1); P(register_result_v1); P(host_api_v1);
     P(patch_request_v1); P(user_patch_request_v1);
     P(capability_api_v1); P(kernel_api_v1); P(symbol_api_v1); P(patch_api_v1);
-    P(kext_api_v1); P(user_api_v1); P(device_api_v1); P(efi_api_v1);
+    P(kext_api_v1); P(user_api_v1); P(shared_cache_info_v1); P(device_api_v1); P(efi_api_v1);
     P(nvram_api_v1); P(file_api_v1); P(boot_api_v1); P(hook_api_v1);
     printf("host_offsets build_id=%zu log=%zu reg=%zu unreg=%zu capabilities=%zu kernel=%zu symbols=%zu patches=%zu kexts=%zu user=%zu device=%zu efi=%zu nvram=%zu files=%zu boot=%zu hooks=%zu\n",
         offsetof(host_api_v1, build_id), offsetof(host_api_v1, log), offsetof(host_api_v1, reg),
