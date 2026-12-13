@@ -322,6 +322,39 @@ fn perform_gated(path: &str, data: &mut [u8]) -> u32 {
     perform_replacements(path, data, &cfg)
 }
 
+/// Fault-context write spike mode (boot arg `pagespike`):
+/// 0 = off, 1 = same-value write, 2 = flip + restore.
+static SPIKE_MODE: AtomicU32 = AtomicU32::new(0);
+/// Spike already attempted (first gated call only).
+static SPIKE_DONE: AtomicBool = AtomicBool::new(false);
+/// Spike outcome: 0 = not run, 1 = same-value ok, 2 = flip-restore
+/// ok, 3 = unexpected (short page / readback mismatch).
+static SPIKE_OUTCOME: AtomicU32 = AtomicU32::new(0);
+
+/// Fault-context write probe (out-of-line: callback frame stays
+/// tiny). Writes at offset 64 of the validated page data: mode 1
+/// rewrites the same byte; mode 2 flips, verifies readback, and
+/// restores — all within the one call.
+#[inline(never)]
+fn spike_perform(data: &mut [u8], mode: u32) -> u32 {
+    let Some(slot) = data.get_mut(64) else {
+        return 3;
+    };
+    let orig_byte = *slot;
+    if mode == 1 {
+        *slot = orig_byte;
+        return if *slot == orig_byte { 1 } else { 3 };
+    }
+    *slot = !orig_byte;
+    let flipped_ok = *slot == !orig_byte;
+    *slot = orig_byte;
+    if flipped_ok && *slot == orig_byte {
+        2
+    } else {
+        3
+    }
+}
+
 /// `cs_validate_page` hook callback (the `BigSur`+ routing): call
 /// the original first, then perform replacements — exactly the
 /// original handler order.
@@ -336,6 +369,15 @@ fn cs_page_cb(
     nx: *mut i32,
 ) -> u32 {
     orig(data, validated, tainted, nx);
+    // Write spike (first gated call only; mode 0 in normal boots
+    // costs one atomic load). Outcome is reported later from
+    // normal context — never log from here.
+    let spike_mode = SPIKE_MODE.load(Ordering::Acquire);
+    if spike_mode != 0 && !SPIKE_DONE.swap(true, Ordering::AcqRel) {
+        let outcome = spike_perform(data, spike_mode);
+        SPIKE_OUTCOME.store(outcome, Ordering::Release);
+        return 0;
+    }
     // Fault-path budget: one atomic load decides; the common
     // (ungated) case returns without touching path or data.
     if !GATE_ACTIVE.load(Ordering::Acquire) {
@@ -430,6 +472,23 @@ impl Plugin for RestrictEvents {
         }
         refresh_gate();
 
+        // Fault-context write spike arming (`pagespike=1|2`).
+        let mut spike_buf = [0u8; 8];
+        if let Ok(n) = ctx.boot_arg("pagespike", &mut spike_buf)
+            && let Some(text) = spike_buf.get(..n)
+            && let Some(first) = text.first()
+        {
+            let mode = match first {
+                b'1' => 1,
+                b'2' => 2,
+                _ => 0,
+            };
+            if mode != 0 {
+                SPIKE_MODE.store(mode, Ordering::Release);
+                ctx.log_info("REV-SPIKE-ARMED");
+            }
+        }
+
         match ctx.hook_cs_validate_page(cs_page_cb, 0) {
             Ok(handle) => match ctx.hook_enable(handle) {
                 Ok(()) => {
@@ -447,6 +506,12 @@ impl Plugin for RestrictEvents {
     }
 
     fn on_user_ready(&mut self, ctx: &mut Context<'_>) -> Result<()> {
+        match SPIKE_OUTCOME.load(Ordering::Acquire) {
+            1 => ctx.log_info("REV-SPIKE1-OK"),
+            2 => ctx.log_info("REV-SPIKE2-OK"),
+            3 => ctx.log_info("REV-SPIKE-FAIL3"),
+            _ => {}
+        }
         Self::model_probe(ctx);
         Self::self_test(ctx);
         Ok(())
