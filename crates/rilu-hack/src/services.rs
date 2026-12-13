@@ -282,36 +282,50 @@ pub fn shared_cache_info(token: u32) -> Result<rilu_abi::SharedCacheInfoV1, Stat
     if mappings.is_empty() {
         return Err(Status::IO);
     }
-    // Image-text array: count is parser-capped at read time by
-    // the header sanity bound; allocate exactly the claimed size.
-    let img_count = usize::try_from(header.images_text_count).map_err(|_| Status::IO)?;
-    let img_bytes_len = img_count.checked_mul(32).ok_or(Status::IO)?;
-    let mut img_bytes = alloc::vec![0u8; img_bytes_len];
-    let img_off = i64::try_from(header.images_text_offset).map_err(|_| Status::IO)?;
-    match cache_read(path, img_off, &mut img_bytes) {
-        Some(n) if n >= img_bytes_len => {}
-        _ => return Err(Status::IO),
-    }
+    // Image-text array: scan in 64-entry chunks (2 KiB stack
+    // buffer) so no large zero-filled allocation is needed.
     let img_count_u32 = u32::try_from(header.images_text_count).map_err(|_| Status::IO)?;
-    let Some(images) = rilu_pristine::cache::parse_images_text(&img_bytes, img_count_u32) else {
-        return Err(Status::IO);
-    };
+    let img_off = i64::try_from(header.images_text_offset).map_err(|_| Status::IO)?;
     let mut found: Option<(u64, u32)> = None;
     let mut path_buf = [0u8; 256];
-    for img in &images {
-        let poff = i64::from(img.path_offset);
-        let Some(n) = cache_read(path, poff, &mut path_buf) else {
-            continue;
+    let mut chunk_buf = [0u8; 2048];
+    let mut start: u32 = 0;
+    while start < img_count_u32 {
+        let want = img_count_u32.saturating_sub(start).min(64);
+        let want_bytes = usize::try_from(want).map_err(|_| Status::IO)?;
+        let want_bytes_len = want_bytes.checked_mul(32).ok_or(Status::IO)?;
+        let Some(chunk) = chunk_buf.get_mut(..want_bytes_len) else {
+            return Err(Status::IO);
         };
-        let text = path_buf.get(..n).unwrap_or(&[]);
-        let text = match text.iter().position(|b| *b == 0) {
-            Some(z) => text.get(..z).unwrap_or(&[]),
-            None => text,
+        let chunk_off = img_off
+            .checked_add(i64::from(start).checked_mul(32).ok_or(Status::IO)?)
+            .ok_or(Status::IO)?;
+        match cache_read(path, chunk_off, chunk) {
+            Some(n) if n >= want_bytes_len => {}
+            _ => return Err(Status::IO),
+        }
+        let Some(images) = rilu_pristine::cache::parse_images_text(chunk, want) else {
+            return Err(Status::IO);
         };
-        if text == LIBSYSTEM_PATH {
-            found = Some((img.load_address, img.text_segment_size));
+        for img in &images {
+            let poff = i64::from(img.path_offset);
+            let Some(n) = cache_read(path, poff, &mut path_buf) else {
+                continue;
+            };
+            let text = path_buf.get(..n).unwrap_or(&[]);
+            let text = match text.iter().position(|b| *b == 0) {
+                Some(z) => text.get(..z).unwrap_or(&[]),
+                None => text,
+            };
+            if text == LIBSYSTEM_PATH {
+                found = Some((img.load_address, img.text_segment_size));
+                break;
+            }
+        }
+        if found.is_some() {
             break;
         }
+        start = start.saturating_add(want);
     }
     let Some((lib_addr, lib_size)) = found else {
         return Err(Status::NOT_FOUND);
