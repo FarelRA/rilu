@@ -525,6 +525,19 @@ fn cs_page_at_cb(
             PATH0_COUNT.fetch_add(1, Ordering::AcqRel);
         }
     }
+    // dyld gate (guest-proven post-arm offset-0 validation,
+    // PATH0 ring run 49175848665): flip+restore at dyld's
+    // Mach-O header site.
+    if offset == 0 && path == "/usr/lib/dyld" && !AT_DONE.swap(true, Ordering::AcqRel) {
+        if site_perform(data) == 1 {
+            GATED_OUTCOME.store(1, Ordering::Release);
+            return 1;
+        }
+        if GATED_OUTCOME.load(Ordering::Acquire) == 0 {
+            GATED_OUTCOME.store(2, Ordering::Release);
+        }
+        return 0;
+    }
     let lo = RANGE_LO.load(Ordering::Acquire);
     let hi = RANGE_HI.load(Ordering::Acquire);
     if lo == 0 || hi <= lo || offset < lo || offset >= hi {
