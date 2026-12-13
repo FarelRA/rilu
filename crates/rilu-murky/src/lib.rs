@@ -2235,6 +2235,8 @@ fn vfs_read_at(
 }
 
 /// Host-mock stub for [`read_file_at`].
+/// # Errors
+/// Always `UNSUPPORTED` under host-mock.
 #[cfg(feature = "host-mock")]
 pub fn read_file_at(
     _path: &core::ffi::CStr,
@@ -2248,6 +2250,9 @@ pub fn read_file_at(
 /// via the vnode KPI. Thread context only (may sleep). Returns
 /// bytes read (short at EOF). Groundwork for dyld cache parsing
 /// (ABI 1.1): internal host use, not exposed to plugins directly.
+/// # Errors
+/// `INVALID_ARGUMENT` (negative offset), `NOT_FOUND`/`IO` from
+/// the vnode KPI, `NO_MEMORY` (uio creation).
 #[cfg(not(feature = "host-mock"))]
 pub fn read_file_at(
     path: &core::ffi::CStr,
