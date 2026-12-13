@@ -478,9 +478,11 @@ impl Plugin for RestrictEvents {
             && let Some(text) = spike_buf.get(..n)
             && let Some(first) = text.first()
         {
+            // Numeric boot args arrive as raw u64 LE (PE_parse_boot_argn
+            // getval), string ones as text; accept both forms.
             let mode = match first {
-                b'1' => 1,
-                b'2' => 2,
+                1 | b'1' => 1,
+                2 | b'2' => 2,
                 _ => 0,
             };
             if mode != 0 {
