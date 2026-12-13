@@ -367,7 +367,7 @@ static GATED_TRIES: AtomicU32 = AtomicU32::new(0);
 /// 2 = tries exhausted without a match.
 static GATED_OUTCOME: AtomicU32 = AtomicU32::new(0);
 /// Maximum gated performs (bounds live-path scan cost).
-const GATED_MAX_TRIES: u32 = 16;
+const GATED_MAX_TRIES: u32 = 4;
 
 /// One bounded gated perform attempt (out-of-line). Non-cache
 /// paths return immediately; cache-path pages consume one try.
@@ -388,6 +388,11 @@ fn gated_once(path: &str, data: &mut [u8]) {
             slot.copy_from_slice(DISK_REPL);
             GATED_TRIES.store(GATED_MAX_TRIES, Ordering::Release);
             GATED_OUTCOME.store(1, Ordering::Release);
+        } else {
+            let tries = GATED_TRIES.fetch_add(1, Ordering::AcqRel).saturating_add(1);
+            if tries >= GATED_MAX_TRIES {
+                GATED_OUTCOME.store(2, Ordering::Release);
+            }
         }
         return;
     }
