@@ -174,13 +174,18 @@ pub fn fb_capture(token: u32) -> Result<u64, Status> {
 /// 0x20, `sr_base_address` at 0x40.
 const SR_SLIDE_OFF: u64 = 4;
 const SR_QUEUE_NEXT_OFF: u64 = 8;
-const SR_CPU_TYPE_OFF: u64 = 0x20;
-/// `CPU_TYPE_X86_64` (`CPU_TYPE_X86 | CPU_ARCH_ABI64`).
-const CPU_TYPE_X86_64: u32 = 0x0100_0007;
+/// 64-bit region base (`SHARED_REGION_BASE_X86_64`). XNU creates
+/// it with `cputype == CPU_TYPE_I386` (7) plus `is_64bit`, so the
+/// base address — not `cpu_type` — identifies the 64-bit region
+/// (guest-measured, matches XNU `mach/shared_region.h`).
+const SR_BASE_X86_64: u64 = 0x0000_7FF8_0000_0000;
+/// `sr_base_address` offset (guest-measured).
+const SR_BASE_OFF: u64 = 0x40;
 
 /// Deterministic shared-cache slide read (ABI 1.8, ABI 1.1
 /// groundwork): walk `vm_shared_region_queue` for the 64-bit
-/// region and report its `sr_slide`. Gated on `DEVICE_INFO`
+/// region (selected by measured base address) and report its
+/// `sr_slide`. Gated on `DEVICE_INFO`
 /// (groundwork read service; the reserved user-patch capability
 /// bit stays reserved for the actual patch operations).
 /// # Errors
@@ -208,12 +213,12 @@ pub fn shared_cache_slide(token: u32) -> Result<u32, Status> {
         if entry == 0 || entry == queue_addr {
             break;
         }
-        let cpu_type = read_u32_at(
+        let base = read_u64_at(
             entry
-                .checked_add(SR_CPU_TYPE_OFF)
+                .checked_add(SR_BASE_OFF)
                 .ok_or(Status::INVALID_ARGUMENT)?,
         )?;
-        if cpu_type == CPU_TYPE_X86_64 {
+        if base == SR_BASE_X86_64 {
             return read_u32_at(
                 entry
                     .checked_add(SR_SLIDE_OFF)
