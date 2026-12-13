@@ -33,11 +33,23 @@ Ship only the groundwork that is guest-provable today:
   Guest evidence: missed in run 49038595521, captured in run
   49061048664. This matches Lilu's documented fallback ("no
   dyld_shared_cache discovered, fallback to slow!").
-- Deterministic alternative for a later slice: read
-  `primary_system_shared_region->sr_slide` directly (global in
-  `vm_shared_region.c`); the field offset must be measured from
-  the running kernel (guest dump) before any use — not guessed
-  from headers.
+- Deterministic read (landed, ABI 1.8): `UserApiV1` gains
+  `shared_cache_slide` (24→32 B), walking `vm_shared_region_queue`
+  to the 64-bit region and reading `sr_slide` at offset 4
+  (measured from guest queue dumps; `sr_q` next at +8,
+  `sr_base_address` at 0x40). Two guest-proven subtleties:
+  `primary_system_shared_region` is NULL at Phase B (idle-timer
+  teardown clears it), so the queue — not the pointer — is the
+  reliable source; and XNU creates the 64-bit region with
+  `cputype == CPU_TYPE_I386` (7) plus `is_64bit`, so the region
+  is selected by `sr_base_address == 0x7FF800000000`
+  (`SHARED_REGION_BASE_X86_64`, dump- and header-confirmed),
+  not by `cpu_type`. The read is `NOT_FOUND` until the first
+  cache mapping queues the region; the example plugin retries
+  from `on_kext_loaded` until success
+  (`PLUGIN-SLIDE-READ-OK`, run 49078719855). Gated on
+  `DEVICE_INFO` as a groundwork read; capability bits 4/5 stay
+  reserved for the patch operations.
 - The slow path (page patching through `cs_validate_page`) already
   exists via RestrictEvents machinery and is the reliable carrier
   for shared-cache text edits today.
