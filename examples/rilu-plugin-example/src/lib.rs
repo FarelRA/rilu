@@ -119,7 +119,10 @@ impl Plugin for Example {
         }
         match ctx.shared_cache_slide() {
             Ok(_) => ctx.log_info("PLUGIN-SLIDE-READ-OK"),
-            Err(_) => ctx.log_info("PLUGIN-SLIDE-READFAIL"),
+            Err(Status::NOT_FOUND) => ctx.log_info("PLUGIN-SLIDE-READFAIL-NF"),
+            Err(Status::UNSUPPORTED) => ctx.log_info("PLUGIN-SLIDE-READFAIL-UNS"),
+            Err(Status::INVALID_ARGUMENT) => ctx.log_info("PLUGIN-SLIDE-READFAIL-INV"),
+            Err(_) => ctx.log_info("PLUGIN-SLIDE-READFAIL-OTHER"),
         }
         // Typed-hook proof (ADR-0014): arm cs_validate_range count-and-
         // call-original. Shim logs HOOK-FIRED on first invocation.
