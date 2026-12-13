@@ -457,8 +457,7 @@ static RANGE_SEEN: AtomicBool = AtomicBool::new(false);
 static AT_DONE: AtomicBool = AtomicBool::new(false);
 /// Diag ring: paths of the first offset-0 validations seen
 /// while armed (evidence for post-arm gate targets).
-static PATH0_RING: [[AtomicU8; 56]; 8] =
-    core::array::from_fn(|_| core::array::from_fn(|_| AtomicU8::new(0)));
+static PATH0_RING: [AtomicU8; 448] = [const { AtomicU8::new(0) }; 448];
 /// Diag ring fill count.
 static PATH0_COUNT: AtomicUsize = AtomicUsize::new(0);
 /// Range successfully fetched (reported once).
@@ -497,7 +496,7 @@ fn cs_page_at_cb(
     _arg: usize,
     orig: CsValidatePageAtOrig<'_>,
     offset: u64,
-    _path: &str,
+    path: &str,
     data: &mut [u8],
     validated: *mut i32,
     tainted: *mut i32,
@@ -510,18 +509,17 @@ fn cs_page_at_cb(
     // Diag: record first offset-0 validation paths (bounded).
     if offset == 0 {
         let slot_idx = PATH0_COUNT.load(Ordering::Acquire);
-        if slot_idx < 8
-            && let Some(row) = PATH0_RING.get(slot_idx)
-        {
-            let bytes = _path.as_bytes();
+        if slot_idx < 8 {
+            let base = slot_idx.saturating_mul(56);
+            let bytes = path.as_bytes();
             let start = bytes.len().saturating_sub(55);
             let tail = bytes.get(start..).unwrap_or(&[]);
             for (i, b) in tail.iter().enumerate().take(55) {
-                if let Some(cell) = row.get(i) {
+                if let Some(cell) = PATH0_RING.get(base.saturating_add(i)) {
                     cell.store(*b, Ordering::Release);
                 }
             }
-            if let Some(cell) = tail.len().checked_add(0).and_then(|n| row.get(n)) {
+            if let Some(cell) = PATH0_RING.get(base.saturating_add(tail.len())) {
                 cell.store(0, Ordering::Release);
             }
             PATH0_COUNT.fetch_add(1, Ordering::AcqRel);
@@ -780,10 +778,11 @@ impl Plugin for RestrictEvents {
             _ => {}
         }
         // Diag: dump recorded offset-0 validation path tails.
-        for row in PATH0_RING
-            .iter()
-            .take(PATH0_COUNT.load(Ordering::Acquire).min(8))
-        {
+        for slot_idx in 0..PATH0_COUNT.load(Ordering::Acquire).min(8) {
+            let base = slot_idx.saturating_mul(56);
+            let Some(row) = PATH0_RING.get(base..base.saturating_add(56)) else {
+                continue;
+            };
             let mut buf = [0u8; 56];
             for (i, cell) in row.iter().enumerate() {
                 if let Some(slot) = buf.get_mut(i) {
