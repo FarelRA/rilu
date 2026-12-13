@@ -1229,9 +1229,14 @@ impl HostBackend for SysBackend {
             DeviceValue::Number(n) => (rilu_abi::DEVICE_VALUE_NUMBER, &[], *n),
             DeviceValue::Bool(b) => (rilu_abi::DEVICE_VALUE_BOOL, &[], u64::from(*b)),
         };
-        let slice = rilu_abi::SliceRef {
-            ptr: bytes.as_ptr(),
-            len: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+        // ABI shape: empty slices are {null, 0} (validated host-side).
+        let slice = if bytes.is_empty() {
+            rilu_abi::SliceRef::EMPTY
+        } else {
+            rilu_abi::SliceRef {
+                ptr: bytes.as_ptr(),
+                len: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+            }
         };
         // SAFETY: set_property signature per ABI 1.5; slices live for the call.
         let st = unsafe {
