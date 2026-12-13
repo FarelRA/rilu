@@ -1392,6 +1392,9 @@ impl HostBackend for SysBackend {
             libsystem_load_address: 0,
             libsystem_text_size: 0,
             reserved: 0,
+            libsystem_file_offset: 0,
+            header_magic_ok: 0,
+            reserved2: 0,
         };
         // SAFETY: shared_cache_info signature per ABI 1.9; out storage lives for the call.
         let st = unsafe { read(token, &raw mut info) };
@@ -1405,6 +1408,8 @@ impl HostBackend for SysBackend {
             code_signature_offset: info.code_signature_offset,
             libsystem_load_address: info.libsystem_load_address,
             libsystem_text_size: info.libsystem_text_size,
+            libsystem_file_offset: info.libsystem_file_offset,
+            header_magic_ok: info.header_magic_ok != 0,
         })
     }
 

@@ -96,7 +96,7 @@ typedef struct symbol_api_v1 { uint32_t size; abi_version abi; void *resolve; vo
 typedef struct patch_api_v1 { uint32_t size; abi_version abi; void *apply; void *revert; void *revert_all; void *lookup; } patch_api_v1;
 typedef struct kext_api_v1 { uint32_t size; abi_version abi; void *version; void *is_loaded; void *uuid; } kext_api_v1;
 typedef struct user_api_v1 { uint32_t size; abi_version abi; void *patch; void *revert; void *shared_cache_slide; void *shared_cache_info; } user_api_v1;
-typedef struct shared_cache_info_v1 { uint32_t size; abi_version abi; uint32_t mapping_count; uint32_t images_count; uint64_t dyld_in_cache_mh; uint64_t code_signature_offset; uint64_t libsystem_load_address; uint32_t libsystem_text_size; uint32_t reserved; } shared_cache_info_v1;
+typedef struct shared_cache_info_v1 { uint32_t size; abi_version abi; uint32_t mapping_count; uint32_t images_count; uint64_t dyld_in_cache_mh; uint64_t code_signature_offset; uint64_t libsystem_load_address; uint32_t libsystem_text_size; uint32_t reserved; uint64_t libsystem_file_offset; uint32_t header_magic_ok; uint32_t reserved2; } shared_cache_info_v1;
 typedef struct device_api_v1 { uint32_t size; abi_version abi; void *get_property; void *set_property; void *fb_capture; } device_api_v1;
 typedef struct efi_api_v1 { uint32_t size; abi_version abi; void *get_variable; } efi_api_v1;
 typedef struct nvram_api_v1 { uint32_t size; abi_version abi; void *get; void *set; } nvram_api_v1;
@@ -132,7 +132,7 @@ _Static_assert(sizeof(hook_api_v1) == 56, "hook_api_v1 size");
 _Static_assert(sizeof(patch_api_v1) == 40, "patch_api_v1 size");
 _Static_assert(sizeof(device_api_v1) == 32, "device_api_v1 size");
 _Static_assert(sizeof(user_api_v1) == 40, "user_api_v1 size");
-_Static_assert(sizeof(shared_cache_info_v1) == 48, "shared_cache_info_v1 size");
+_Static_assert(sizeof(shared_cache_info_v1) == 64, "shared_cache_info_v1 size");
 _Static_assert(offsetof(host_api_v1, hooks) == 144, "host_api_v1 hooks offset");
 _Static_assert(offsetof(host_api_v1, boot) == 136, "host_api_v1 boot offset");
 _Static_assert(sizeof(plugin_descriptor_v1) == 184, "descriptor size");

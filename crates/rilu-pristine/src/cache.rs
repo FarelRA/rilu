@@ -164,6 +164,14 @@ pub fn parse_images_text(bytes: &[u8], count: u32) -> Option<alloc::vec::Vec<Cac
     Some(out)
 }
 
+/// Translate an unslid VM address to a cache-file offset via
+/// the covering mapping. `None` when no mapping covers it.
+#[must_use]
+pub fn to_file_offset(mappings: &[CacheMapping], addr: u64) -> Option<u64> {
+    let m = mapping_covering(mappings, addr)?;
+    addr.checked_sub(m.address)?.checked_add(m.file_offset)
+}
+
 /// Find the VM range covering `addr` among parsed mappings
 /// (unslid addresses). Pure range lookup for later module
 /// resolution; `None` when no mapping covers it.
@@ -243,6 +251,9 @@ mod tests {
         assert_eq!(first.max_prot, 5);
         assert!(mapping_covering(&maps, 0x7FF8_0038_5000).is_some());
         assert!(mapping_covering(&maps, 0x1000).is_none());
+        assert_eq!(to_file_offset(&maps, 0x7FF8_0000_0000), Some(0));
+        assert_eq!(to_file_offset(&maps, 0x7FF8_0038_5000), Some(0x38_5000));
+        assert_eq!(to_file_offset(&maps, 0x7FF8_4000_0000), None);
         assert!(parse_mappings(&b[0x228..0x240], 4).is_none());
     }
 

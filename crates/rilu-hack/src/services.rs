@@ -330,6 +330,21 @@ pub fn shared_cache_info(token: u32) -> Result<rilu_abi::SharedCacheInfoV1, Stat
     let Some((lib_addr, lib_size)) = found else {
         return Err(Status::NOT_FOUND);
     };
+    // Translate load address -> file offset via the covering
+    // mapping, then verify __TEXT starts with MH_MAGIC_64 at
+    // that offset (guest-provable translation evidence).
+    let Some(lib_file_off) = rilu_pristine::cache::to_file_offset(&mappings, lib_addr) else {
+        return Err(Status::IO);
+    };
+    let mut magic = [0u8; 4];
+    let magic_ok = match cache_read(
+        path,
+        i64::try_from(lib_file_off).map_err(|_| Status::IO)?,
+        &mut magic,
+    ) {
+        Some(4) => u32::from_le_bytes(magic) == 0xFEED_FACF,
+        _ => false,
+    };
     Ok(rilu_abi::SharedCacheInfoV1 {
         size: 48,
         abi: rilu_abi::RILU_ABI_VERSION,
@@ -340,6 +355,9 @@ pub fn shared_cache_info(token: u32) -> Result<rilu_abi::SharedCacheInfoV1, Stat
         libsystem_load_address: lib_addr,
         libsystem_text_size: lib_size,
         reserved: 0,
+        libsystem_file_offset: lib_file_off,
+        header_magic_ok: u32::from(magic_ok),
+        reserved2: 0,
     })
 }
 

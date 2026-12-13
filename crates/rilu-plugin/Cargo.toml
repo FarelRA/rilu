@@ -19,3 +19,9 @@ default = []
 
 [lints]
 workspace = true
+
+# SDK mirrors of ABI structs grow by appending fields at ABI minor
+# bumps (ADR-0010 evolution policy); exhaustive literals are not a
+# supported construction path (host constructs these).
+[package.metadata.cargo-semver-checks.lints]
+constructible_struct_adds_field = "allow"

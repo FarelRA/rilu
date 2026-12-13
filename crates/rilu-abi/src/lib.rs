@@ -18,7 +18,7 @@
 /// imports `RILU_HOST_API_V2`, which a v1 host does not export).
 pub const RILU_ABI_MAJOR: u16 = 1;
 /// ABI minor version. Append-only within 1.x.
-pub const RILU_ABI_MINOR: u16 = 9;
+pub const RILU_ABI_MINOR: u16 = 10;
 
 /// The ABI version this crate describes.
 pub const RILU_ABI_VERSION: AbiVersion = AbiVersion {
@@ -831,6 +831,14 @@ pub struct SharedCacheInfoV1 {
     pub libsystem_text_size: u32,
     /// Reserved padding (zero).
     pub reserved: u32,
+    /// Cache-file offset of libsystem `__TEXT` (@since 1.10):
+    /// load address translated through the covering mapping.
+    pub libsystem_file_offset: u64,
+    /// `1` when the Mach-O magic at `libsystem_file_offset` was
+    /// verified (`MH_MAGIC_64`), else `0` (@since 1.10).
+    pub header_magic_ok: u32,
+    /// Reserved padding (zero).
+    pub reserved2: u32,
 }
 
 /// Device sub-table (size 32, @since 1.0; `set_property` @since 1.5;
@@ -993,7 +1001,7 @@ pub struct HostApiV1 {
 const _: () = {
     use core::mem::{align_of, offset_of, size_of};
 
-    assert!(RILU_ABI_MAJOR == 1 && RILU_ABI_MINOR == 9);
+    assert!(RILU_ABI_MAJOR == 1 && RILU_ABI_MINOR == 10);
     assert!(size_of::<KmodInfo>() == 196);
     assert!(align_of::<KmodInfo>() == 4);
     assert!(offset_of!(KmodInfo, start) == 180);
@@ -1051,7 +1059,7 @@ const _: () = {
     assert!(size_of::<PatchApiV1>() == 40);
     assert!(size_of::<KextApiV1>() == 32);
     assert!(size_of::<UserApiV1>() == 40);
-    assert!(size_of::<SharedCacheInfoV1>() == 48);
+    assert!(size_of::<SharedCacheInfoV1>() == 64);
     assert!(size_of::<DeviceApiV1>() == 32);
     assert!(size_of::<EfiApiV1>() == 16);
     assert!(size_of::<NvramApiV1>() == 24);
@@ -1113,13 +1121,22 @@ mod tests {
 
     #[test]
     fn abi_compatibility_matrix() {
-        let host = AbiVersion { major: 1, minor: 9 };
+        let host = AbiVersion {
+            major: 1,
+            minor: 10,
+        };
         assert!(AbiVersion { major: 1, minor: 0 }.is_compatible_with(host));
-        assert!(AbiVersion { major: 1, minor: 9 }.is_compatible_with(host));
+        assert!(
+            AbiVersion {
+                major: 1,
+                minor: 10
+            }
+            .is_compatible_with(host)
+        );
         assert!(
             !AbiVersion {
                 major: 1,
-                minor: 10
+                minor: 11
             }
             .is_compatible_with(host)
         );

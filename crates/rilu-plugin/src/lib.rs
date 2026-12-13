@@ -540,6 +540,10 @@ pub struct SharedCacheInfo {
     pub libsystem_load_address: u64,
     /// libsystem `__TEXT` segment size.
     pub libsystem_text_size: u32,
+    /// Cache-file offset of libsystem `__TEXT` (ABI 1.10).
+    pub libsystem_file_offset: u64,
+    /// Mach-O magic verified at `libsystem_file_offset`.
+    pub header_magic_ok: bool,
 }
 
 /// Plugin-facing context. Valid for one callback invocation.
