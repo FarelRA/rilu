@@ -54,6 +54,35 @@ Ship only the groundwork that is guest-provable today:
   exists via RestrictEvents machinery and is the reliable carrier
   for shared-cache text edits today.
 
+## Addendum — cache header/module parsing (ABI 1.9, landed)
+
+`UserApiV1` gains `shared_cache_info` returning
+`SharedCacheInfoV1` (48 B). The host reads the cache file
+(cryptex path first, guest-proven on Tahoe) via the vnode KPI,
+parses header + mappings with the pure `rilu-pristine::cache`
+parser, then scans image-text entries in 64-entry chunks and
+resolves libsystem's `__TEXT` range by install path.
+
+Layout evidence (guest dump, run 49085499492): magic
+`dyld_v1  x86_64`, `mappingOffset=0x228`, `mappingCount=4`,
+32-byte mapping entries (`__TEXT` r-x 0x206FC000 at
+`0x7FF800000000` … `__LINKEDIT` r--), `imagesTextOffset=0x5DC8`,
+`imagesTextCount=719`, `dyldInCacheMH=0x7FF800385000`,
+codeSignature at `0x2CFEC000`+`0x5A0000`. Field offsets
+cross-checked against dyld's `dyld_cache_format.h`; the legacy
+unused pair at 0x18/0x1C is ignored. The chunked scan avoids a
+zero-filled allocation (the kext audit rejects the resulting
+`bzero` import — extend `undefined.host.allow` only with a
+source reference and review).
+
+Guest proof: `PLUGIN-CACHE-OK` after an initial `NOT_FOUND`
+(cache file available only once the cryptex mounts; the example
+retries from `on_kext_loaded`), runs 49087830937 (pikera) and
+the plain-branch confirmation. On pre-Tahoe legs the harness
+accepts the attempt marker (`PLUGIN-CACHE-READFAIL-*`) because
+the legacy cache mapping entry (40 B, `maxGoodAddr`) differs;
+the `imagesTextOffset` fields themselves are dyld3-era.
+
 ## Deferred (not in this slice)
 
 - Cache file parsing (module ranges, segment offsets) and
