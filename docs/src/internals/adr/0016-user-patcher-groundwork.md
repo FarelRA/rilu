@@ -83,6 +83,27 @@ accepts the attempt marker (`PLUGIN-CACHE-READFAIL-*`) because
 the legacy cache mapping entry (40 B, `maxGoodAddr`) differs;
 the `imagesTextOffset` fields themselves are dyld3-era.
 
+## Addendum — address translation (ABI 1.10, landed)
+
+`SharedCacheInfoV1` appends `libsystem_file_offset` and
+`header_magic_ok` (48→64 B). The pristine
+`cache::to_file_offset` translates an unslid load address
+through the covering mapping; the host service then verifies
+`MH_MAGIC_64` at the translated file offset — a targeted read
+that proves the translation against file content, not just
+arithmetic. Guest proof: `PLUGIN-CACHE-XLATE-OK`, run
+49094595066 (pikera) plus plain-branch confirmation. The SDK
+mirror struct received the same scoped semver allowance as
+`rilu-abi` (`constructible_struct_adds_field = "allow"`,
+ADR-0010 append evolution); the semver CI job caught its
+absence on the first attempt.
+
+Read-side primitives now complete: slide (1.8), header/module
+ranges (1.9), address→file-offset translation with content
+verification (1.10). Write-side (per-process `vm_map` patching,
+`on_process_exec` delivery, capability bits 4/5) remains
+deferred pending a fault-context design review.
+
 ## Deferred (not in this slice)
 
 - Cache file parsing (module ranges, segment offsets) and
