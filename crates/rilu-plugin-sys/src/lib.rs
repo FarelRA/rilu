@@ -1354,6 +1354,23 @@ impl HostBackend for SysBackend {
         if st.is_error() { Err(st) } else { Ok(len) }
     }
 
+    fn shared_cache_slide(&self, token: u32) -> Result<u32, Status> {
+        let host = self.host_or_unsupported()?;
+        let table = host.user;
+        if table.is_null() {
+            return Err(Status::UNSUPPORTED);
+        }
+        // SAFETY: bootstrap-validated host table.
+        let table_ref = unsafe { &*table };
+        let Some(read) = table_ref.shared_cache_slide else {
+            return Err(Status::UNSUPPORTED);
+        };
+        let mut slide = 0u32;
+        // SAFETY: shared_cache_slide signature per ABI 1.8; out storage lives for the call.
+        let st = unsafe { read(token, &raw mut slide) };
+        if st.is_error() { Err(st) } else { Ok(slide) }
+    }
+
     fn device_property(
         &self,
         token: u32,

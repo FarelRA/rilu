@@ -278,70 +278,7 @@ pub fn phase_b() {
     rilu_murky::log_str(2, "rilu: phase B done (user-ready, root mounted)");
     crate::registry::deliver_user_ready();
     kstop_selftest();
-    slr_dump();
     start_kext_polling();
-}
-
-/// DIAG (ABI 1.1 groundwork): dump the shared-region queue head
-/// and first entry so `sr_slide` offset can be measured from guest
-/// evidence (`cpu_type` field cross-checks layout).
-fn slr_dump() {
-    let hex_dump = |tag: &[u8], addr: u64, len: usize| {
-        let mut dump = [0u8; 96];
-        let n = len.min(dump.len());
-        let Some(buf) = dump.get_mut(..n) else { return };
-        if KernelMemory.read_bytes(addr, buf).is_err() {
-            return;
-        }
-        rilu_murky::serial_write(tag);
-        for b in buf.iter() {
-            let hi = b >> 4;
-            let lo = b & 0xF;
-            let mut pair = [b'0'; 2];
-            if let Some(slot) = pair.first_mut() {
-                *slot = if hi < 10 {
-                    b'0'.saturating_add(hi)
-                } else {
-                    b'a'.saturating_add(hi.saturating_sub(10))
-                };
-            }
-            if let Some(slot) = pair.get_mut(1) {
-                *slot = if lo < 10 {
-                    b'0'.saturating_add(lo)
-                } else {
-                    b'a'.saturating_add(lo.saturating_sub(10))
-                };
-            }
-            rilu_murky::serial_write(&pair);
-        }
-        rilu_murky::serial_write(b"\n");
-    };
-    let queue_head = with_host(|state: &mut HostState| -> Option<u64> {
-        let table = state.symbols.as_ref()?;
-        let img = state.image.as_ref()?;
-        let sym = table.resolve(img, &["_vm_shared_region_queue"]).ok()?;
-        Some(sym.addr)
-    });
-    let Some(queue_addr) = queue_head else {
-        rilu_murky::serial_write(b"RILU-SLR-QMISS\n");
-        return;
-    };
-    hex_dump(b"RILU-SLR-HDR ", queue_addr, 16);
-    let mut head = [0u8; 16];
-    if KernelMemory.read_bytes(queue_addr, &mut head).is_err() {
-        rilu_murky::serial_write(b"RILU-SLR-READFAIL\n");
-        return;
-    }
-    let first = u64::from_le_bytes(
-        head.get(..8)
-            .and_then(|b| b.try_into().ok())
-            .unwrap_or([0; 8]),
-    );
-    if first == 0 {
-        rilu_murky::serial_write(b"RILU-SLR-NULL\n");
-        return;
-    }
-    hex_dump(b"RILU-SLR-DUMP ", first, 96);
 }
 
 /// Guest proof for the `kmod_stop` refusal predicate (ADR-0012):

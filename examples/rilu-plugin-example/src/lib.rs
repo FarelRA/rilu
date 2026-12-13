@@ -117,6 +117,10 @@ impl Plugin for Example {
             },
             Err(_) => ctx.log_info("PLUGIN-SLIDE-ARMFAIL"),
         }
+        match ctx.shared_cache_slide() {
+            Ok(_) => ctx.log_info("PLUGIN-SLIDE-READ-OK"),
+            Err(_) => ctx.log_info("PLUGIN-SLIDE-READFAIL"),
+        }
         // Typed-hook proof (ADR-0014): arm cs_validate_range count-and-
         // call-original. Shim logs HOOK-FIRED on first invocation.
         match ctx.hook_cs_validate_range(cs_range_cb, 0) {

@@ -147,6 +147,7 @@ grep -qx "PLUGIN-OSBOOL-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # Lilu documents with its slow-path fallback), so ARMED is the
 # deterministic requirement; CAPTURED is evidence when won.
 grep -qx "PLUGIN-SLIDE-ARMED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+grep -qx "PLUGIN-SLIDE-READ-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # Device-write kind coverage (String/Number/Bool round-trips).
 grep -qx "PLUGIN-DEVSET-KINDS-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # WhateverGreen agdpmod lookup patch (M5): pikera-gated like the
