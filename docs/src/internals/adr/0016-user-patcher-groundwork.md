@@ -104,6 +104,48 @@ verification (1.10). Write-side (per-process `vm_map` patching,
 `on_process_exec` delivery, capability bits 4/5) remains
 deferred pending a fault-context design review.
 
+## Addendum — fault-context write spike (measured)
+
+Question: what does a `cs_validate_page`-context write to the
+validated page tolerate? Probe lives in the RestrictEvents
+plugin behind the `pagespike=1|2` boot arg (default off; costs
+one atomic load in the callback): on the first gated call only,
+an out-of-line perform writes at offset 64 of the page data —
+mode 1 rewrites the same byte, mode 2 flips it, verifies
+readback, and restores. Outcome is reported later from
+`on_user_ready` (normal context); nothing is logged from the
+fault path.
+
+Results (Tahoe VM):
+
+- Mode 1 (same-value write): `REV-SPIKE1-OK`, full harness
+  green, run 49103833762. The validated page is writable from
+  the callback; a tiny out-of-line perform fits the
+  fault-context budget that killed the earlier Rev perform
+  variants (per-call serial, `vn_getpath`, inlined ~184 B
+  frames).
+- Mode 2 (flip + readback + restore): `REV-SPIKE2-OK` in three
+  independent runs (49105770640, 49107870669, 49110091735) with
+  the guest booting to completion each time (102-line serial,
+  tail markers present). All three runs failed the harness on
+  unrelated serial-garble losses (interleaved multi-writer
+  splices, e.g. `PLUGIGN-DEVE-OK`; different markers lost per
+  run) — the spike markers and end-of-boot markers were intact
+  in every run, so the failures are the known garble flake
+  class, not spike effects.
+- Boot-arg parsing note: numeric args arrive as raw u64 LE
+  (`PE_parse_boot_argn` getval), not ASCII; the probe accepts
+  both forms.
+
+Design consequence: a *bounded, out-of-line* mutation inside
+the page callback is tolerated — the write-side carrier can be
+the existing shim (memoized path, no logging, journal-style
+expected-bytes + restore discipline), provided the perform
+stays small and path-gated. Still deferred: per-process
+`vm_map` patching, `on_process_exec` delivery, and capability
+bits 4/5, which additionally need a design for *which* pages
+to mutate (path/module gating) rather than first-page probes.
+
 ## Deferred (not in this slice)
 
 - Cache file parsing (module ranges, segment offsets) and
