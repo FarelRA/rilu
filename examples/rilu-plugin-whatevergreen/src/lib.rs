@@ -122,7 +122,7 @@ impl WhateverGreen {
 #[rilu_plugin(
     id = "dev.rilu.plugin.whatevergreen",
     name = "WhateverGreen",
-    capabilities = "kernel_patch, kext_patch, boot_args, device_info",
+    capabilities = "kernel_patch, kext_patch, boot_args, device_info, symbol_read",
     deps = [
         ("com.apple.driver.AppleGraphicsDevicePolicy", "", ""),
         ("com.apple.driver.AppleGraphicsControl", "", ""),
