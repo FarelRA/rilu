@@ -455,6 +455,14 @@ static RANGE_HI: AtomicU64 = AtomicU64::new(0);
 static RANGE_SEEN: AtomicBool = AtomicBool::new(false);
 /// Offset-gated mutation already attempted.
 static AT_DONE: AtomicBool = AtomicBool::new(false);
+/// Diag ring: paths of the first offset-0 validations seen
+/// while armed (evidence for post-arm gate targets).
+static PATH0_RING: [[AtomicU8; 56]; 8] =
+    core::array::from_fn(|_| core::array::from_fn(|_| AtomicU8::new(0)));
+/// Diag ring fill count.
+static PATH0_COUNT: AtomicUsize = AtomicUsize::new(0);
+/// Range successfully fetched (reported once).
+static RANGE_SET_LOGGED: AtomicBool = AtomicBool::new(false);
 
 /// Expected-bytes site mutation (out-of-line): the first page
 /// of a Mach-O image starts with `MH_MAGIC_64`; flip its first
@@ -499,6 +507,26 @@ fn cs_page_at_cb(
     if REVGATED_MODE.load(Ordering::Acquire) == 0 {
         return 0;
     }
+    // Diag: record first offset-0 validation paths (bounded).
+    if offset == 0 {
+        let slot_idx = PATH0_COUNT.load(Ordering::Acquire);
+        if slot_idx < 8
+            && let Some(row) = PATH0_RING.get(slot_idx)
+        {
+            let bytes = _path.as_bytes();
+            let start = bytes.len().saturating_sub(55);
+            let tail = bytes.get(start..).unwrap_or(&[]);
+            for (i, b) in tail.iter().enumerate().take(55) {
+                if let Some(cell) = row.get(i) {
+                    cell.store(*b, Ordering::Release);
+                }
+            }
+            if let Some(cell) = tail.len().checked_add(0).and_then(|n| row.get(n)) {
+                cell.store(0, Ordering::Release);
+            }
+            PATH0_COUNT.fetch_add(1, Ordering::AcqRel);
+        }
+    }
     let lo = RANGE_LO.load(Ordering::Acquire);
     let hi = RANGE_HI.load(Ordering::Acquire);
     if lo == 0 || hi <= lo || offset < lo || offset >= hi {
@@ -535,6 +563,9 @@ fn fetch_range(ctx: &Context<'_>) {
         && info.libsystem_file_offset != 0
         && info.libsystem_text_size > 0
     {
+        if !RANGE_SET_LOGGED.swap(true, Ordering::AcqRel) {
+            ctx.log_info("REV-GATED-RANGESET");
+        }
         RANGE_LO.store(info.libsystem_file_offset, Ordering::Release);
         RANGE_HI.store(
             info.libsystem_file_offset
@@ -747,6 +778,25 @@ impl Plugin for RestrictEvents {
             1 => ctx.log_info("REV-GATED-OK"),
             2 => ctx.log_info("REV-GATED-NOOP"),
             _ => {}
+        }
+        // Diag: dump recorded offset-0 validation path tails.
+        for row in PATH0_RING
+            .iter()
+            .take(PATH0_COUNT.load(Ordering::Acquire).min(8))
+        {
+            let mut buf = [0u8; 56];
+            for (i, cell) in row.iter().enumerate() {
+                if let Some(slot) = buf.get_mut(i) {
+                    *slot = cell.load(Ordering::Acquire);
+                }
+            }
+            let len = buf.iter().position(|b| *b == 0).unwrap_or(56);
+            if let Some(text) = buf.get(..len)
+                && let Ok(s) = core::str::from_utf8(text)
+                && !s.is_empty()
+            {
+                ctx.log_info(s);
+            }
         }
         match SPIKE_OUTCOME.load(Ordering::Acquire) {
             1 => ctx.log_info("REV-SPIKE1-OK"),
