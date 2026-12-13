@@ -340,6 +340,84 @@ fn shim_addr_ces() -> usize {
     shim_copy_existing_services as *const () as usize
 }
 
+/// `SysV` address of the `vm_shared_region_slide` shim (detour target).
+#[allow(clippy::as_conversions)] // fn ptr -> usize is the ABI representation
+fn shim_addr_slide() -> usize {
+    shim_vm_shared_region_slide as *const () as usize
+}
+
+/// Captured shared-cache slide (ABI 1.1 groundwork; 0 = not seen).
+static SLIDE_VALUE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// Slide-captured latch (serial marker once per boot).
+static SLIDE_CAPTURED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Detour shim for `vm_shared_region_slide` (kernel hook id 3):
+/// records the slide for later user-patcher phases and forwards
+/// to the author callback with a safe call-original closure.
+#[allow(clippy::too_many_arguments)] // mirrors target signature + shim args
+extern "C" fn shim_vm_shared_region_slide(
+    orig: usize,
+    slot: usize,
+    slide: u32,
+    entry_start: u64,
+    entry_size: u64,
+    slide_start: u64,
+    slide_size: u64,
+    slid_mapping: u64,
+    sr_file_control: usize,
+    prot: u32,
+) -> i32 {
+    // SAFETY: orig is the host-built trampoline for this target.
+    let orig_target: unsafe extern "C" fn(u32, u64, u64, u64, u64, u64, usize, u32) -> i32 = unsafe {
+        core::mem::transmute::<
+            usize,
+            unsafe extern "C" fn(u32, u64, u64, u64, u64, u64, usize, u32) -> i32,
+        >(orig)
+    };
+    let (cb_addr, user_arg) = hook_slot_lookup(slot);
+    if cb_addr == 0 {
+        // SAFETY: per trampoline contract above.
+        return unsafe {
+            orig_target(
+                slide,
+                entry_start,
+                entry_size,
+                slide_start,
+                slide_size,
+                slid_mapping,
+                sr_file_control,
+                prot,
+            )
+        };
+    }
+    SLIDE_VALUE.store(slide, core::sync::atomic::Ordering::Release);
+    if !SLIDE_CAPTURED.swap(true, core::sync::atomic::Ordering::AcqRel) {
+        rilu_murky::serial_write(b"RILU-SLIDE-CAPTURED\n");
+    }
+    let orig_fn = move |s: u32, a: u64, b: u64, c: u64, d: u64, e: u64, f: usize, g: u32| -> i32 {
+        // SAFETY: per trampoline contract above.
+        unsafe { orig_target(s, a, b, c, d, e, f, g) }
+    };
+    let cb: rilu_plugin::VmSharedRegionSlideCallback =
+        // SAFETY: cb_addr came from a VmSharedRegionSlideCallback fn
+        // pointer registered through SysBackend::hook_create.
+        unsafe {
+            core::mem::transmute::<usize, rilu_plugin::VmSharedRegionSlideCallback>(cb_addr)
+        };
+    cb(
+        user_arg,
+        &orig_fn,
+        slide,
+        entry_start,
+        entry_size,
+        slide_start,
+        slide_size,
+        slid_mapping,
+        sr_file_control,
+        prot,
+    )
+}
+
 /// `SysV` address of the `IOFramebuffer::initFB` shim (detour target).
 #[allow(clippy::as_conversions)] // fn ptr -> usize is the ABI representation
 fn shim_addr_initfb() -> usize {
@@ -1418,6 +1496,10 @@ impl HostBackend for SysBackend {
             // copyExistingServices (kernel scope, ABI 1.6).
             let slot = hook_slot_claim(callback, arg).ok_or(Status::NO_MEMORY)?;
             (shim_addr_ces(), slot)
+        } else if hook_id == 3 {
+            // vm_shared_region_slide (kernel scope, ABI 1.7 groundwork).
+            let slot = hook_slot_claim(callback, arg).ok_or(Status::NO_MEMORY)?;
+            (shim_addr_slide(), slot)
         } else {
             (callback, arg)
         };

@@ -37,6 +37,34 @@ const FILE_CANDIDATES: [(&str, &str, &str); 4] = [
 pub struct Example {
     patched: bool,
     hook: Option<HookHandle>,
+    slide_hook: Option<HookHandle>,
+}
+
+/// `vm_shared_region_slide` count-and-call-original hook
+/// (ABI 1.1 groundwork: slide capture in the shim).
+#[allow(clippy::too_many_arguments)] // mirrors the target signature
+fn slide_cb(
+    _arg: usize,
+    orig: VmSharedRegionSlideOrig<'_>,
+    slide: u32,
+    entry_start: u64,
+    entry_size: u64,
+    slide_start: u64,
+    slide_size: u64,
+    slid_mapping: u64,
+    sr_file_control: usize,
+    prot: u32,
+) -> i32 {
+    orig(
+        slide,
+        entry_start,
+        entry_size,
+        slide_start,
+        slide_size,
+        slid_mapping,
+        sr_file_control,
+        prot,
+    )
 }
 
 /// `cs_validate_range` count-and-call-original hook (ADR-0014 proof):
@@ -78,6 +106,17 @@ impl Plugin for Example {
     }
 
     fn on_patcher_ready(&mut self, ctx: &mut Context<'_>) -> Result<()> {
+        // Shared-cache slide capture hook (ABI 1.1 groundwork).
+        match ctx.hook_vm_shared_region_slide(slide_cb, 0) {
+            Ok(handle) => match ctx.hook_enable(handle) {
+                Ok(()) => {
+                    self.slide_hook = Some(handle);
+                    ctx.log_info("PLUGIN-SLIDE-ARMED");
+                }
+                Err(_) => ctx.log_info("PLUGIN-SLIDE-ARMFAIL"),
+            },
+            Err(_) => ctx.log_info("PLUGIN-SLIDE-ARMFAIL"),
+        }
         // Typed-hook proof (ADR-0014): arm cs_validate_range count-and-
         // call-original. Shim logs HOOK-FIRED on first invocation.
         match ctx.hook_cs_validate_range(cs_range_cb, 0) {
@@ -229,6 +268,9 @@ impl Plugin for Example {
     }
 
     fn on_stop(&mut self, ctx: &mut Context<'_>) -> Result<()> {
+        if let Some(handle) = self.slide_hook.take() {
+            ctx.hook_remove(handle)?;
+        }
         if let Some(handle) = self.hook.take() {
             ctx.hook_remove(handle)?;
         }

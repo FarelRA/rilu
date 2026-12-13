@@ -414,6 +414,9 @@ pub const HOOK_CS_VALIDATE_PAGE: u32 = 1;
 /// Kernel-scope hook id for `IOService::copyExistingServices`
 /// (`WhateverGreen` `kern_igfx` wrap, ABI 1.6 registry append).
 pub const HOOK_IO_SERVICE_COPY_EXISTING_SERVICES: u32 = 2;
+/// Kernel-scope hook id for `vm_shared_region_slide` (ABI 1.1
+/// user-patcher groundwork: shared-cache slide capture).
+pub const HOOK_VM_SHARED_REGION_SLIDE: u32 = 3;
 /// Kext-scope hook id for `IOFramebuffer::initFB` in
 /// `com.apple.iokit.IOGraphicsFamily` (`WhateverGreen`
 /// `wrapFramebufferInit` route, ABI 1.6).
@@ -490,6 +493,27 @@ pub type CopyExistingServicesCallback = fn(
     options: u32,
     max_count: u32,
 ) -> usize;
+
+/// Call-original handle for `vm_shared_region_slide` hooks
+/// (8-argument Tahoe signature; see XNU `vm_shared_region.c`).
+pub type VmSharedRegionSlideOrig<'a> = &'a dyn Fn(u32, u64, u64, u64, u64, u64, usize, u32) -> i32;
+
+/// Typed `vm_shared_region_slide` hook callback: receives the
+/// call-original handle plus the target's arguments and returns
+/// the `kern_return_t` handed back to the caller.
+#[allow(clippy::too_many_arguments)] // mirrors the target signature
+pub type VmSharedRegionSlideCallback = fn(
+    arg: usize,
+    orig: VmSharedRegionSlideOrig<'_>,
+    slide: u32,
+    entry_start: u64,
+    entry_size: u64,
+    slide_start: u64,
+    slide_size: u64,
+    slid_mapping: u64,
+    sr_file_control: usize,
+    prot: u32,
+) -> i32;
 
 /// Plugin-facing context. Valid for one callback invocation.
 pub struct Context<'a> {
@@ -772,6 +796,27 @@ impl<'a> Context<'a> {
         Ok(HookHandle(handle))
     }
 
+    /// Create (disabled) a `vm_shared_region_slide` hook
+    /// (kernel scope, ABI 1.1 groundwork: shared-cache slide
+    /// capture for the future user patcher).
+    /// # Errors
+    /// `UNSUPPORTED` without `KERNEL_PATCH`, `INVALID_ARGUMENT`
+    /// for an unrelocatable prologue.
+    #[allow(clippy::as_conversions)] // fn ptr -> usize is the ABI-native form
+    pub fn hook_vm_shared_region_slide(
+        &self,
+        callback: VmSharedRegionSlideCallback,
+        arg: usize,
+    ) -> Result<HookHandle> {
+        let handle = self.backend.hook_create(
+            self.token,
+            HOOK_VM_SHARED_REGION_SLIDE,
+            callback as *const () as usize,
+            arg,
+        )?;
+        Ok(HookHandle(handle))
+    }
+
     /// Enable a hook by handle (see `hook_cs_validate_range`).
     /// # Errors
     /// `UNSUPPORTED` without `KERNEL_PATCH`, `NOT_FOUND` handle.
@@ -847,8 +892,9 @@ pub mod prelude {
         Context, CopyExistingServicesCallback, CopyExistingServicesOrig, CsValidatePageCallback,
         CsValidatePageOrig, CsValidateRangeCallback, CsValidateRangeOrig, DeviceValue,
         HOOK_CS_VALIDATE_PAGE, HOOK_CS_VALIDATE_RANGE, HOOK_IO_SERVICE_COPY_EXISTING_SERVICES,
-        HookHandle, IoFramebufferInitFbCallback, IoFramebufferInitFbOrig,
-        KEXT_HOOK_IOFRAMEBUFFER_INITFB, KextId, KextInfo, Patch, PatchId, Plugin, PluginMeta,
-        PluginToken, ProcessEvent, Result, Status, SymbolId,
+        HOOK_VM_SHARED_REGION_SLIDE, HookHandle, IoFramebufferInitFbCallback,
+        IoFramebufferInitFbOrig, KEXT_HOOK_IOFRAMEBUFFER_INITFB, KextId, KextInfo, Patch, PatchId,
+        Plugin, PluginMeta, PluginToken, ProcessEvent, Result, Status, SymbolId,
+        VmSharedRegionSlideCallback, VmSharedRegionSlideOrig,
     };
 }

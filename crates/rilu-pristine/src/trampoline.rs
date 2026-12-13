@@ -79,23 +79,25 @@ pub struct TrampolineLayout {
 /// [0]    original trampoline: verbatim prologue copy, then
 ///        `movabs rax, target+copy_len; jmp rax` (no rel32 range limit)
 /// [16-aligned] detour stub (SysV -> callback convention):
-///        push qword [rsp+8]; push r9; push r8  ; stack args a5,a6,a7
+///        sub rsp,8; push [rsp+24]; push [rsp+24]; push r9; push r8
+///        ; stack args a5,a6,a7,a8 (a7/a8 forwarded from the
+///        ; caller's stack slots; unread for <=6-arg targets)
 ///        mov r10, orig_trampoline_addr
 ///        mov r11, user_arg
 ///        mov r9, rcx; mov r8, rdx            ; a4,a3 -> callback a6,a5 regs
 ///        mov rcx, rsi; mov rdx, rdi          ; a2,a1 -> callback a4,a3
 ///        mov rsi, r11; mov rdi, r10          ; user, orig -> callback a2,a1
 ///        mov rax, callback_addr; call rax
-///        add rsp,24; ret
+///        add rsp,40; ret
 /// ```
 ///
-/// Callback convention: `fn(orig: usize, arg: usize, a1..a7: usize) -> usize`
-/// (`SysV`; arg registers rdi..r9 plus three stack slots). Targets
-/// with fewer than seven arguments simply have the extra slot
-/// ignored by their shim (the pushed `[rsp+8]` value is unread).
-/// Stack alignment is identical to the previous `sub rsp,8` form
-/// (three pushes before `call`). The original target's return
-/// value passes through in `rax`.
+/// Callback convention: `fn(orig: usize, arg: usize, a1..a8: usize) -> usize`
+/// (`SysV`; arg registers rdi..r9 plus four stack slots). Targets
+/// with fewer than eight arguments simply have the extra slots
+/// ignored by their shim. The 40-byte frame (sub + 4 pushes) keeps
+/// the shim-entry stack 16-byte aligned exactly like the previous
+/// 24-byte form. The original target's return value passes
+/// through in `rax`.
 ///
 /// # Errors
 /// `INVALID_ARGUMENT` for an empty or over-long prologue copy.
@@ -129,10 +131,11 @@ pub fn build_trampoline_image<A: Allocator>(
     while img.len() < detour_offset {
         img.push(0x90);
     }
-    // push qword ptr [rsp + 8]  (forwards the target's 7th stack arg;
-    // unread slot for <=6-arg targets; same 4 bytes/frame as sub rsp,8)
-    img.extend_from_slice(&[0xFF, 0x74, 0x24, 0x08]);
-    // push r9 ; push r8
+    // sub rsp, 8 (alignment pad) ; push [rsp+24] twice (a8 then a7,
+    // offsets re-based after each push) ; push r9 ; push r8
+    img.extend_from_slice(&[0x48, 0x83, 0xEC, 0x08]);
+    img.extend_from_slice(&[0xFF, 0x74, 0x24, 0x18]);
+    img.extend_from_slice(&[0xFF, 0x74, 0x24, 0x18]);
     img.extend_from_slice(&[0x41, 0x51, 0x41, 0x50]);
     // mov r10, orig trampoline addr ; mov r11, user arg
     img.extend_from_slice(&[0x49, 0xBA]);
@@ -145,10 +148,10 @@ pub fn build_trampoline_image<A: Allocator>(
     ]);
     // mov rsi, r11 ; mov rdi, r10
     img.extend_from_slice(&[0x4C, 0x89, 0xDE, 0x4C, 0x89, 0xD7]);
-    // mov rax, callback ; call rax ; add rsp, 24 ; ret
+    // mov rax, callback ; call rax ; add rsp, 40 ; ret
     img.extend_from_slice(&[0x48, 0xB8]);
     img.extend_from_slice(&callback.to_le_bytes());
-    img.extend_from_slice(&[0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x18, 0xC3]);
+    img.extend_from_slice(&[0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x28, 0xC3]);
     let total_len = img.len();
     Ok((
         img,
@@ -161,7 +164,7 @@ pub fn build_trampoline_image<A: Allocator>(
 }
 
 /// Detour stub byte length (see `build_trampoline_image` layout).
-pub const DETOUR_LEN: usize = 4 + 4 + 10 + 10 + 12 + 6 + 10 + 7;
+pub const DETOUR_LEN: usize = 4 + 4 + 4 + 4 + 10 + 10 + 12 + 6 + 10 + 7;
 
 /// Encode the entry detour jump overwriting `copy_len` bytes at
 /// `target`: `jmp rel32` to `detour`, NOP-padded to `copy_len`.
@@ -303,24 +306,27 @@ mod tests {
         assert_eq!(&img[4..6], &[0x48, 0xB8]);
         assert_eq!(&img[6..14], &0x2_0004u64.to_le_bytes());
         assert_eq!(&img[14..16], &[0xFF, 0xE0]);
-        // detour stub spot checks
+        // detour stub spot checks (71-byte a8-forwarding stub)
         let d = &img[layout.detour_offset..];
-        assert_eq!(&d[0..4], &[0xFF, 0x74, 0x24, 0x08]);
-        assert_eq!(&d[4..8], &[0x41, 0x51, 0x41, 0x50]);
-        assert_eq!(&d[8..10], &[0x49, 0xBA]);
-        assert_eq!(&d[10..18], &0x1_0000u64.to_le_bytes());
-        assert_eq!(&d[18..20], &[0x49, 0xBB]);
-        assert_eq!(&d[20..28], &0xABCDu64.to_le_bytes());
+        assert_eq!(&d[0..4], &[0x48, 0x83, 0xEC, 0x08]);
+        assert_eq!(&d[4..8], &[0xFF, 0x74, 0x24, 0x18]);
+        assert_eq!(&d[8..12], &[0xFF, 0x74, 0x24, 0x18]);
+        assert_eq!(&d[12..16], &[0x41, 0x51, 0x41, 0x50]);
+        assert_eq!(&d[16..18], &[0x49, 0xBA]);
+        assert_eq!(&d[18..26], &0x1_0000u64.to_le_bytes());
+        assert_eq!(&d[26..28], &[0x49, 0xBB]);
+        assert_eq!(&d[28..36], &0xABCDu64.to_le_bytes());
         assert_eq!(
-            &d[28..40],
+            &d[36..48],
             &[
                 0x49, 0x89, 0xC9, 0x49, 0x89, 0xD0, 0x48, 0x89, 0xF1, 0x48, 0x89, 0xFA
             ]
         );
-        assert_eq!(&d[40..46], &[0x4C, 0x89, 0xDE, 0x4C, 0x89, 0xD7]);
-        assert_eq!(&d[46..48], &[0x48, 0xB8]);
-        assert_eq!(&d[48..56], &0x3_0000u64.to_le_bytes());
-        assert_eq!(&d[56..63], &[0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x18, 0xC3]);
+        assert_eq!(&d[48..54], &[0x4C, 0x89, 0xDE, 0x4C, 0x89, 0xD7]);
+        assert_eq!(&d[54..56], &[0x48, 0xB8]);
+        assert_eq!(&d[56..64], &0x3_0000u64.to_le_bytes());
+        assert_eq!(&d[64..71], &[0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x28, 0xC3]);
+        assert_eq!(d.len(), DETOUR_LEN);
     }
 
     #[test]
