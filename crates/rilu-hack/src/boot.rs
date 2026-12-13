@@ -284,7 +284,7 @@ pub fn phase_b() {
 
 /// DIAG (ABI 1.1 groundwork): dump the primary shared-region
 /// struct header so `sr_slide` offset can be measured from guest
-/// evidence (cpu_type field at predicted 0x20 cross-checks layout).
+/// evidence (`cpu_type` field at predicted 0x20 cross-checks layout).
 fn slr_dump() {
     let region_ptr = with_host(|state: &mut HostState| -> Option<u64> {
         let table = state.symbols.as_ref()?;
