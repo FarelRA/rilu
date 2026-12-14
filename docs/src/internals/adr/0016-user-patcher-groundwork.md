@@ -272,6 +272,27 @@ window or the file-offset-0 page set, located by a census of
 those exact ranges (strings there are symbol/path tables —
 mutation safety must be argued per site).
 
+## Addendum — validated-offset census + fault-path budget lesson
+
+Author-side census of cache-path validation offsets while
+armed (deterministic across runs): file offsets
+`0x0000`–`0x3000` (twice) and LINKEDIT
+`0x243BC000`–`0x243C3000`. Dyld's TEXT pages (needle pages
+`0x385000`/`0x41C000`/`0x41E000`) are absent — pre-arm only.
+The validated LINKEDIT window's first 32 KiB contains no
+printable strings ≥10 chars (binary symtab); a 2 MiB census
+scan stalled Phase B (512 fresh vnode reads) and was removed.
+
+Fault-path budget lesson: recording the census inside the
+offset callback (per-call `is_shared_cache_path` compares
+under the shim memo lock) wedged two boots immediately after
+`REV-GATED-OK` (runs 49395094133, 49399977648, 79–80-line
+serials). Removing the ring restored full-green
+(49406304953). Per-call work in the page callback must stay
+at offset-first integer compares; string/path work belongs
+to the memoized shim path used sparingly, exactly as the
+spike discipline established.
+
 ## Deferred (not in this slice)
 
 - Cache file parsing (module ranges, segment offsets) and
