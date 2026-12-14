@@ -199,14 +199,36 @@ suffix form also wedged three boots at the same serial point
 forms completing — per-call compares in the memo-lock window
 are not free under emulation, hence the bounded window.
 
-Status of the edits>0 goal: **unobserved**. Verified live
-mutation on this carrier remains the spike's
-flip+readback+restore (mode 2). The gated `perform_replacements`
-execution itself is guest-proven repeatedly (`REV-GATED-NOOP`
-full-green in 49122254725, 49129766013, 49140733580,
-49153896907). A future attempt needs page identity inside the
-callback (shim-delivered pager offset) rather than path
-matching, or a target known to validate post-arm.
+Status of the edits>0 goal at that point: **unobserved** via
+`perform_replacements` path gating. The gated perform
+execution itself was guest-proven repeatedly
+(`REV-GATED-NOOP` full-green in 49122254725, 49129766013,
+49140733580, 49153896907).
+
+## Addendum — offset-aware hook + first live mutation (landed)
+
+The page shim now has an offset-aware variant (kernel hook id
+4, `cs_validate_page_at`): same target and fault discipline,
+but the author callback also receives the pager page offset.
+A bounded diag ring recorded the first offset-0 validation
+paths seen while armed — exactly one distinct post-arm
+validation: `/usr/lib/dyld` (run 49175848665). Gating the
+expected-bytes site mutation (flip + readback-verify +
+restore at the `MH_MAGIC_64` header byte, after `orig`
+validated) on `offset == 0 && path == "/usr/lib/dyld"` gave
+the first verified live mutation on this carrier:
+`REV-GATED-OK` plus the shim's `HOOKPAGE-PATCHED` marker,
+full harness green, run **49178790336**.
+
+Design notes: the libsystem file-offset range gate (ABI 1.10
+info, retry-fetched) is in place as the secondary path but
+never fired — libsystem's first page validates pre-arm, and
+the range fetch never succeeded from this plugin (no declared
+dependencies, so few `on_kext_loaded` retries). The dyld gate
+needs no range fetch. Still deferred: using the offset gate
+for real `perform_replacements` semantics (model-string
+edits) on a chosen image, per-process `vm_map` patching,
+`on_process_exec` delivery, capability bits 4/5.
 
 ## Deferred (not in this slice)
 
