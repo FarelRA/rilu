@@ -317,7 +317,7 @@ fn linkedit_strings() {
         return;
     };
     let base: u64 = 0x243_BC000;
-    let end: u64 = base.saturating_add(0x8000);
+    let end: u64 = base.saturating_add(0x20_0000);
     let mut buf = [0u8; 4096];
     let mut foff = base;
     let mut printed = 0u32;
@@ -342,7 +342,7 @@ fn linkedit_strings() {
                 continue;
             }
             let run_len = i.saturating_sub(run_start);
-            if run_len >= 10 && printed < 48 {
+            if run_len >= 12 && printed < 48 {
                 hex64(
                     b"RILU-LESTR ",
                     foff.saturating_add(u64::try_from(run_start).unwrap_or(0)),
