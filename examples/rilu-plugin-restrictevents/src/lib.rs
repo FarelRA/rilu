@@ -487,6 +487,11 @@ fn site_perform(data: &mut [u8]) -> u32 {
     }
 }
 
+/// Diag ring: first cache-path validation offsets while armed.
+static CACHEOFF_RING: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
+/// Cache-offset ring fill count.
+static CACHEOFF_COUNT: AtomicUsize = AtomicUsize::new(0);
+
 /// Cache-needle gate (guest-located, run 49344261033): dyld's
 /// first cache page is at file offset `0x385000`; the string
 /// `/usr/lib/dyld` sits at in-page offset `0x7A4`.
@@ -565,6 +570,15 @@ fn cs_page_at_cb(
                 cell.store(0, Ordering::Release);
             }
             PATH0_COUNT.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+    if is_shared_cache_path(path) {
+        let idx = CACHEOFF_COUNT.load(Ordering::Acquire);
+        if idx < 16
+            && let Some(cell) = CACHEOFF_RING.get(idx)
+        {
+            cell.store(offset, Ordering::Release);
+            CACHEOFF_COUNT.fetch_add(1, Ordering::AcqRel);
         }
     }
     // Cache-needle gate (guest-located page): persistent flip
@@ -870,6 +884,30 @@ impl Plugin for RestrictEvents {
         }
         if NEEDLE_PERSIST.load(Ordering::Acquire) {
             ctx.log_info("REV-GATED-PERSIST");
+        }
+        // Diag: dump recorded cache validation offsets (hex).
+        for slot_idx in 0..CACHEOFF_COUNT.load(Ordering::Acquire).min(16) {
+            if let Some(cell) = CACHEOFF_RING.get(slot_idx) {
+                let v = cell.load(Ordering::Acquire);
+                let mut buf = [0u8; 24];
+                buf[..8].copy_from_slice(b"REV-OFF-");
+                for i in 0..16usize {
+                    let shift =
+                        60u32.saturating_sub(u32::try_from(i).unwrap_or(0).saturating_mul(4));
+                    let nib = u8::try_from((v >> shift) & 0xF).unwrap_or(0);
+                    let ch = if nib < 10 {
+                        b'0'.saturating_add(nib)
+                    } else {
+                        b'a'.saturating_add(nib.saturating_sub(10))
+                    };
+                    if let Some(slot) = buf.get_mut(8usize.saturating_add(i)) {
+                        *slot = ch;
+                    }
+                }
+                if let Ok(text) = core::str::from_utf8(&buf) {
+                    ctx.log_info(text);
+                }
+            }
         }
         // Diag: dump recorded offset-0 validation path tails.
         for slot_idx in 0..PATH0_COUNT.load(Ordering::Acquire).min(8) {
