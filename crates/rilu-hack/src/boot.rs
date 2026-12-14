@@ -362,7 +362,10 @@ fn needle_scan() {
                 Some(z) => text.get(..z).unwrap_or(&[]),
                 None => text,
             };
-            if text.windows(16).any(|w| w == b"SystemProfiler") {
+            if text
+                .windows(b"SystemProfiler".len())
+                .any(|w| w == b"SystemProfiler")
+            {
                 ranges.push((img.load_address, u64::from(img.text_segment_size)));
             }
         }
