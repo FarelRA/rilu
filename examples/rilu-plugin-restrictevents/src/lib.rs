@@ -487,6 +487,9 @@ fn site_perform(data: &mut [u8]) -> u32 {
     }
 }
 
+/// Max LINKEDIT cache offset validated while armed (diag).
+static LEMAX_OFF: AtomicU64 = AtomicU64::new(0);
+
 /// Diag ring: first cache-path validation offsets while armed.
 static CACHEOFF_RING: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
 /// Cache-offset ring fill count.
@@ -573,6 +576,9 @@ fn cs_page_at_cb(
         }
     }
     if is_shared_cache_path(path) {
+        if (0x243_BC000..0x243_BC000u64.saturating_add(0x8C3_0000)).contains(&offset) {
+            LEMAX_OFF.fetch_max(offset, Ordering::AcqRel);
+        }
         let idx = CACHEOFF_COUNT.load(Ordering::Acquire);
         if idx < 16
             && let Some(cell) = CACHEOFF_RING.get(idx)
@@ -884,6 +890,27 @@ impl Plugin for RestrictEvents {
         }
         if NEEDLE_PERSIST.load(Ordering::Acquire) {
             ctx.log_info("REV-GATED-PERSIST");
+        }
+        // Diag: max validated LINKEDIT offset (hex).
+        {
+            let v = LEMAX_OFF.load(Ordering::Acquire);
+            let mut buf = [0u8; 24];
+            buf[..8].copy_from_slice(b"REV-LEMAX-");
+            for i in 0..16usize {
+                let shift = 60u32.saturating_sub(u32::try_from(i).unwrap_or(0).saturating_mul(4));
+                let nib = u8::try_from((v >> shift) & 0xF).unwrap_or(0);
+                let ch = if nib < 10 {
+                    b'0'.saturating_add(nib)
+                } else {
+                    b'a'.saturating_add(nib.saturating_sub(10))
+                };
+                if let Some(slot) = buf.get_mut(10usize.saturating_add(i)) {
+                    *slot = ch;
+                }
+            }
+            if let Ok(text) = core::str::from_utf8(&buf) {
+                ctx.log_info(text);
+            }
         }
         // Diag: dump recorded cache validation offsets (hex).
         for slot_idx in 0..CACHEOFF_COUNT.load(Ordering::Acquire).min(16) {
