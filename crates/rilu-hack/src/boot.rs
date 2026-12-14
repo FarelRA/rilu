@@ -365,6 +365,140 @@ fn needle_scan() {
         rilu_murky::serial_write(b"\n");
         idx = idx.saturating_add(1);
     }
+    subcache_needle_scan(hex64);
+}
+
+/// DIAG: scan subcache `.01` Profil-family image ranges for the
+/// `MEM_FIND` / CPU-brand needles; dump file offsets.
+#[allow(clippy::too_many_lines)] // bounded diag
+fn subcache_needle_scan(hex64: impl Fn(&[u8], u64)) {
+    const SUB_PATHS: &[&core::ffi::CStr] = &[
+        c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64.01",
+        c"/System/Library/dyld/dyld_shared_cache_x86_64.01",
+    ];
+    const MEM_NEEDLE: &[u8] = b"MacBookAir\0MacBookPro10\0";
+    const CPU_NEEDLE: &[u8] = b"Quad-Core Intel Core i5";
+    let mut head = [0u8; 1024];
+    let mut path: Option<&core::ffi::CStr> = None;
+    for cand in SUB_PATHS {
+        if rilu_murky::read_file_at(cand, 0, &mut head).is_ok() {
+            path = Some(cand);
+            break;
+        }
+    }
+    let Some(path) = path else {
+        rilu_murky::serial_write(b"RILU-SUBNEEDLE-MISS\n");
+        return;
+    };
+    let Some(header) = rilu_pristine::cache::parse_header(&head) else {
+        rilu_murky::serial_write(b"RILU-SUBNEEDLE-BADHDR\n");
+        return;
+    };
+    let map_off = usize::try_from(header.mapping_offset).unwrap_or(0);
+    let Some(map_bytes) = head.get(map_off..) else {
+        return;
+    };
+    let Some(mappings) = rilu_pristine::cache::parse_mappings(map_bytes, header.mapping_count)
+    else {
+        return;
+    };
+    let img_off = i64::try_from(header.images_text_offset).unwrap_or(0);
+    let total = usize::try_from(header.images_text_count).unwrap_or(0);
+    let mut chunk = [0u8; 2048];
+    let mut path_buf = [0u8; 256];
+    let mut ranges = alloc::vec::Vec::new();
+    let mut start = 0usize;
+    while start < total {
+        let want = total.saturating_sub(start).min(64);
+        let want_len = want.saturating_mul(32);
+        let Some(buf) = chunk.get_mut(..want_len) else {
+            return;
+        };
+        let off = img_off.saturating_add(i64::try_from(start).unwrap_or(0).saturating_mul(32));
+        if rilu_murky::read_file_at(path, off, buf).is_err() {
+            return;
+        }
+        let Some(images) =
+            rilu_pristine::cache::parse_images_text(buf, u32::try_from(want).unwrap_or(0))
+        else {
+            return;
+        };
+        for img in &images {
+            let Ok(n) = rilu_murky::read_file_at(path, i64::from(img.path_offset), &mut path_buf)
+            else {
+                continue;
+            };
+            let text = path_buf.get(..n).unwrap_or(&[]);
+            let text = match text.iter().position(|b| *b == 0) {
+                Some(z) => text.get(..z).unwrap_or(&[]),
+                None => text,
+            };
+            if text.windows(b"Profil".len()).any(|w| w == b"Profil") {
+                if ranges.len() < 8 {
+                    rilu_murky::serial_write(b"RILU-SUBIMG-PATH ");
+                    if let Some(shown) = text.get(..120) {
+                        rilu_murky::serial_write(shown);
+                    }
+                    rilu_murky::serial_write(b"\n");
+                }
+                ranges.push((img.load_address, u64::from(img.text_segment_size)));
+            }
+        }
+        start = start.saturating_add(want);
+    }
+    hex64(
+        b"RILU-SUBNEEDLE-IMAGES ",
+        u64::try_from(ranges.len()).unwrap_or(0),
+    );
+    let mut found_mem = false;
+    let mut found_cpu = false;
+    let mut cbuf = [0u8; 4096];
+    for (load_addr, text_size) in &ranges {
+        if found_mem && found_cpu {
+            break;
+        }
+        let Some(mut foff) = rilu_pristine::cache::to_file_offset(&mappings, *load_addr) else {
+            continue;
+        };
+        let end = foff.saturating_add(*text_size);
+        while foff < end {
+            let want = 4096usize.min(usize::try_from(end.saturating_sub(foff)).unwrap_or(0));
+            if want == 0 {
+                break;
+            }
+            let Some(buf) = cbuf.get_mut(..want) else {
+                break;
+            };
+            if rilu_murky::read_file_at(path, i64::try_from(foff).unwrap_or(0), buf).is_err() {
+                break;
+            }
+            if !found_mem
+                && let Some(at) = buf.windows(MEM_NEEDLE.len()).position(|w| w == MEM_NEEDLE)
+            {
+                hex64(
+                    b"RILU-SUBNEEDLE-MEM ",
+                    foff.saturating_add(u64::try_from(at).unwrap_or(0)),
+                );
+                found_mem = true;
+            }
+            if !found_cpu
+                && let Some(at) = buf.windows(CPU_NEEDLE.len()).position(|w| w == CPU_NEEDLE)
+            {
+                hex64(
+                    b"RILU-SUBNEEDLE-CPU ",
+                    foff.saturating_add(u64::try_from(at).unwrap_or(0)),
+                );
+                found_cpu = true;
+            }
+            foff = foff.saturating_add(u64::try_from(want).unwrap_or(0));
+        }
+    }
+    if !found_mem {
+        rilu_murky::serial_write(b"RILU-SUBNEEDLE-MEM-NONE\n");
+    }
+    if !found_cpu {
+        rilu_murky::serial_write(b"RILU-SUBNEEDLE-CPU-NONE\n");
+    }
 }
 
 /// Guest proof for the `kmod_stop` refusal predicate (ADR-0012):
