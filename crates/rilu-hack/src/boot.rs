@@ -413,8 +413,8 @@ fn dyld_needle_scan() {
         };
         let base_j = foff.saturating_sub(u64::try_from(carry_len).unwrap_or(0));
         for (needle, found, tag) in [
-            (NEEDLE_SLASH, &mut found_slash, b"RILU-DYLDSCAN-SLASH "b"RILU-DYLDSCAN-SLASH "[..]),
-            (NEEDLE_LIB, &mut found_lib, b"RILU-DYLDSCAN-LIB "b"RILU-DYLDSCAN-LIB "[..]),
+            (NEEDLE_SLASH, &mut found_slash, &b"RILU-DYLDSCAN-SLASH "[..]),
+            (NEEDLE_LIB, &mut found_lib, &b"RILU-DYLDSCAN-LIB "[..]),
         ] {
             if *found {
                 continue;
@@ -427,8 +427,8 @@ fn dyld_needle_scan() {
             }
         }
         for (needle, found, tag) in [
-            (NEEDLE_SLASH, &mut found_slash, b"RILU-DYLDSCAN-SLASH "b"RILU-DYLDSCAN-SLASH "[..]),
-            (NEEDLE_LIB, &mut found_lib, b"RILU-DYLDSCAN-LIB "b"RILU-DYLDSCAN-LIB "[..]),
+            (NEEDLE_SLASH, &mut found_slash, &b"RILU-DYLDSCAN-SLASH "[..]),
+            (NEEDLE_LIB, &mut found_lib, &b"RILU-DYLDSCAN-LIB "[..]),
         ] {
             if *found {
                 continue;
