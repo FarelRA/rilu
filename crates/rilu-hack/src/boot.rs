@@ -311,11 +311,15 @@ fn head_strings() {
         }
         rilu_murky::serial_write(b" ");
     };
+    rilu_murky::serial_write(b"RILU-HEADSTR-START\n");
     for (path, tag) in CANDIDATES {
         let mut buf = [0u8; 4096];
         let mut foff: u64 = 0;
         while foff < 0x4000 {
             if rilu_murky::read_file_at(path, i64::try_from(foff).unwrap_or(0), &mut buf).is_err() {
+                rilu_murky::serial_write(b"RILU-HEADSTR-READFAIL ");
+                rilu_murky::serial_write(tag);
+                rilu_murky::serial_write(b"\n");
                 break;
             }
             let mut run_start = 0usize;
