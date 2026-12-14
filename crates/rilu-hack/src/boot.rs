@@ -362,10 +362,14 @@ fn needle_scan() {
                 Some(z) => text.get(..z).unwrap_or(&[]),
                 None => text,
             };
-            if text
-                .windows(b"SystemProfiler".len())
-                .any(|w| w == b"SystemProfiler")
-            {
+            if text.windows(b"Profil".len()).any(|w| w == b"Profil") {
+                if ranges.len() < 8 {
+                    rilu_murky::serial_write(b"RILU-IMG-PATH ");
+                    if let Some(shown) = text.get(..120) {
+                        rilu_murky::serial_write(shown);
+                    }
+                    rilu_murky::serial_write(b"\n");
+                }
                 ranges.push((img.load_address, u64::from(img.text_segment_size)));
             }
         }
