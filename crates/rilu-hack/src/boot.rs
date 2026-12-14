@@ -278,19 +278,20 @@ pub fn phase_b() {
     rilu_murky::log_str(2, "rilu: phase B done (user-ready, root mounted)");
     crate::registry::deliver_user_ready();
     kstop_selftest();
-    dyld_all_needles();
+    linkedit_needle_scan();
     start_kext_polling();
 }
 
-/// DIAG: collect ALL `/usr/lib/dyld` needle occurrences in
-/// dyld's cache-image range (file offsets).
+/// DIAG: scan the validated LINKEDIT window (first 256 KiB of
+/// the cache `__LINKEDIT` mapping, guest-proven to validate
+/// post-arm) for probe needles.
 #[allow(clippy::too_many_lines)] // bounded diag
-fn dyld_all_needles() {
+fn linkedit_needle_scan() {
     const PATHS: &[&core::ffi::CStr] = &[
         c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64",
         c"/System/Library/dyld/dyld_shared_cache_x86_64",
     ];
-    const NEEDLE: &[u8] = b"/usr/lib/dyld";
+    const NEEDLES: [&[u8]; 3] = [b"/usr/lib/dyld", b"dyld_get_image_header", b"libsystem_c"];
     let hex64 = |tag: &[u8], v: u64| {
         rilu_murky::serial_write(tag);
         for i in 0..16u32 {
@@ -305,12 +306,10 @@ fn dyld_all_needles() {
         }
         rilu_murky::serial_write(b"\n");
     };
-    let load_addr = 0x0000_7FF8_0038_5000u64;
-    let text_size = 0xAC850u64;
-    let mut head = [0u8; 1024];
     let mut path: Option<&core::ffi::CStr> = None;
     for cand in PATHS {
-        if rilu_murky::read_file_at(cand, 0, &mut head).is_ok() {
+        let mut probe = [0u8; 16];
+        if rilu_murky::read_file_at(cand, 0, &mut probe).is_ok() {
             path = Some(cand);
             break;
         }
@@ -318,26 +317,14 @@ fn dyld_all_needles() {
     let Some(path) = path else {
         return;
     };
-    let Some(header) = rilu_pristine::cache::parse_header(&head) else {
-        return;
-    };
-    let map_off = usize::try_from(header.mapping_offset).unwrap_or(0);
-    let Some(map_bytes) = head.get(map_off..) else {
-        return;
-    };
-    let Some(mappings) = rilu_pristine::cache::parse_mappings(map_bytes, header.mapping_count)
-    else {
-        return;
-    };
-    let Some(mut foff) = rilu_pristine::cache::to_file_offset(&mappings, load_addr) else {
-        return;
-    };
-    let end = foff.saturating_add(text_size);
-    let mut hits = 0u32;
+    let base: u64 = 0x243_BC000;
+    let end: u64 = base.saturating_add(0x40000);
+    let mut found = [false; 3];
     let mut cbuf = [0u8; 4096];
-    let mut carry = [0u8; 16];
+    let mut carry = [0u8; 24];
     let mut carry_len = 0usize;
-    while foff < end && hits < 16 {
+    let mut foff = base;
+    while foff < end {
         let want = 4096usize.min(usize::try_from(end.saturating_sub(foff)).unwrap_or(0));
         if want == 0 {
             break;
@@ -348,51 +335,54 @@ fn dyld_all_needles() {
         if rilu_murky::read_file_at(path, i64::try_from(foff).unwrap_or(0), buf).is_err() {
             break;
         }
-        let mut from = 0usize;
-        while from < want {
-            let Some(tail) = buf.get(from..want) else {
-                break;
-            };
-            let Some(at) = tail.windows(NEEDLE.len()).position(|w| w == NEEDLE) else {
-                break;
-            };
-            let hit_off = foff.saturating_add(u64::try_from(from.saturating_add(at)).unwrap_or(0));
-            if hit_off.saturating_sub(foff) >= u64::try_from(carry_len).unwrap_or(0)
-                || carry_len == 0
-            {
-                hex64(b"RILU-DYLDALL ", hit_off);
-                hits = hits.saturating_add(1);
-                if hits >= 16 {
-                    break;
+        for (idx, needle) in NEEDLES.iter().enumerate() {
+            if found.get(idx).copied().unwrap_or(true) {
+                continue;
+            }
+            if let Some(at) = buf.windows(needle.len()).position(|w| w == *needle) {
+                hex64(
+                    b"RILU-LE-HIT ",
+                    foff.saturating_add(u64::try_from(at).unwrap_or(0)),
+                );
+                hex64(b"RILU-LE-IDX ", u64::try_from(idx).unwrap_or(0));
+                if let Some(slot) = found.get_mut(idx) {
+                    *slot = true;
                 }
             }
-            from = from.saturating_add(at).saturating_add(1);
         }
-        // Boundary-crossing hit (carry + head).
-        let mut joined = [0u8; 32];
+        // Boundary joins.
+        let mut joined = [0u8; 48];
         if let (Some(dst), Some(src)) = (joined.get_mut(..carry_len), carry.get(..carry_len)) {
             dst.copy_from_slice(src);
         }
-        let head_len = want.min(16);
+        let head_len = want.min(24);
         if let (Some(dst), Some(src)) = (
             joined.get_mut(carry_len..carry_len.saturating_add(head_len)),
             buf.get(..head_len),
         ) {
             dst.copy_from_slice(src);
         }
-        if let Some(hay) = joined.get(..carry_len.saturating_add(head_len))
-            && let Some(at) = hay.windows(NEEDLE.len()).position(|w| w == NEEDLE)
-            && at.saturating_add(NEEDLE.len()) > carry_len
-            && hits < 16
-        {
-            hex64(
-                b"RILU-DYLDALL ",
-                foff.saturating_sub(u64::try_from(carry_len).unwrap_or(0))
-                    .saturating_add(u64::try_from(at).unwrap_or(0)),
-            );
-            hits = hits.saturating_add(1);
+        if let Some(hay) = joined.get(..carry_len.saturating_add(head_len)) {
+            for (idx, needle) in NEEDLES.iter().enumerate() {
+                if found.get(idx).copied().unwrap_or(true) {
+                    continue;
+                }
+                if let Some(at) = hay.windows(needle.len()).position(|w| w == *needle)
+                    && at.saturating_add(needle.len()) > carry_len
+                {
+                    hex64(
+                        b"RILU-LE-HIT ",
+                        foff.saturating_sub(u64::try_from(carry_len).unwrap_or(0))
+                            .saturating_add(u64::try_from(at).unwrap_or(0)),
+                    );
+                    hex64(b"RILU-LE-IDX ", u64::try_from(idx).unwrap_or(0));
+                    if let Some(slot) = found.get_mut(idx) {
+                        *slot = true;
+                    }
+                }
+            }
         }
-        let tail = 16.min(want);
+        let tail = 24.min(want);
         if let (Some(dst), Some(src)) = (
             carry.get_mut(..tail),
             buf.get(want.saturating_sub(tail)..want),
@@ -402,7 +392,11 @@ fn dyld_all_needles() {
         carry_len = tail;
         foff = foff.saturating_add(u64::try_from(want).unwrap_or(0));
     }
-    hex64(b"RILU-DYLDALL-COUNT ", u64::from(hits));
+    for (idx, hit) in found.iter().enumerate() {
+        if !hit {
+            hex64(b"RILU-LE-NONE ", u64::try_from(idx).unwrap_or(0));
+        }
+    }
 }
 
 /// Guest proof for the `kmod_stop` refusal predicate (ADR-0012):
