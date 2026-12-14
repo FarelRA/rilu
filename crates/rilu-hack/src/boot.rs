@@ -278,7 +278,74 @@ pub fn phase_b() {
     rilu_murky::log_str(2, "rilu: phase B done (user-ready, root mounted)");
     crate::registry::deliver_user_ready();
     kstop_selftest();
+    head_strings();
     start_kext_polling();
+}
+
+/// DIAG: dump printable strings (len >= 8) with file offsets
+/// in the first 16 KiB of the main cache and subcache `.01`
+/// (the post-arm validated offset-0 page set).
+#[allow(clippy::too_many_lines)] // bounded diag
+fn head_strings() {
+    const CANDIDATES: &[(&core::ffi::CStr, &[u8])] = &[
+        (
+            c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64",
+            b"MAIN",
+        ),
+        (
+            c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64.01",
+            b"SUB01",
+        ),
+    ];
+    let hex64 = |tag: &[u8], v: u64| {
+        rilu_murky::serial_write(tag);
+        for i in 0..16u32 {
+            let shift = 60u32.saturating_sub(i.saturating_mul(4));
+            let nib = u8::try_from((v >> shift) & 0xF).unwrap_or(0);
+            let ch = if nib < 10 {
+                b'0'.saturating_add(nib)
+            } else {
+                b'a'.saturating_add(nib.saturating_sub(10))
+            };
+            rilu_murky::serial_write(&[ch]);
+        }
+        rilu_murky::serial_write(b" ");
+    };
+    for (path, tag) in CANDIDATES {
+        let mut buf = [0u8; 4096];
+        let mut foff: u64 = 0;
+        while foff < 0x4000 {
+            if rilu_murky::read_file_at(path, i64::try_from(foff).unwrap_or(0), &mut buf).is_err() {
+                break;
+            }
+            let mut run_start = 0usize;
+            let mut i = 0usize;
+            while i < 4096 {
+                let b = buf.get(i).copied().unwrap_or(0);
+                if (0x20..0x7F).contains(&b) {
+                    i = i.saturating_add(1);
+                    continue;
+                }
+                let run_len = i.saturating_sub(run_start);
+                if run_len >= 8 {
+                    rilu_murky::serial_write(b"RILU-HEADSTR ");
+                    rilu_murky::serial_write(tag);
+                    rilu_murky::serial_write(b" ");
+                    hex64(
+                        b"",
+                        foff.saturating_add(u64::try_from(run_start).unwrap_or(0)),
+                    );
+                    if let Some(shown) = buf.get(run_start..i) {
+                        rilu_murky::serial_write(shown);
+                    }
+                    rilu_murky::serial_write(b"\n");
+                }
+                run_start = i.saturating_add(1);
+                i = i.saturating_add(1);
+            }
+            foff = foff.saturating_add(4096);
+        }
+    }
 }
 
 /// Guest proof for the `kmod_stop` refusal predicate (ADR-0012):
