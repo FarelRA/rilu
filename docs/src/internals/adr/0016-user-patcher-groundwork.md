@@ -230,6 +230,27 @@ for real `perform_replacements` semantics (model-string
 edits) on a chosen image, per-process `vm_map` patching,
 `on_process_exec` delivery, capability bits 4/5.
 
+## Addendum — needle location (negative)
+
+Offline location of the `MEM_FIND`/CPU needles by guest scan:
+the main cache contains **zero** images whose path contains
+"Profil" (runs 49188392271, 49192573267, 49196691012 — the
+filter bug `windows(16)` vs the 15-byte needle was fixed and
+re-verified). The header's subcache array (offset 0xB7A8,
+count 1, suffix `.01`, guest-dumped run 49200281951) exists,
+but subcache `.01` likewise contains zero Profil images and
+no needle hits (run 49203625450). So on Tahoe the
+SystemProfiler frameworks carrying the model needles are in
+neither cache file reachable here (or not shipped in the
+recovery cryptex), and a persistent `perform_replacements`
+edit on those needles is unobserved and most likely
+impossible in the recovery window. The verified persistent-
+class mutation remains the dyld header flip+restore
+(one-call, restored); a non-restored edit needs a
+post-arm-validated target with a known needle, e.g. a future
+needle located inside dyld/libsystem ranges that do validate
+post-arm.
+
 ## Deferred (not in this slice)
 
 - Cache file parsing (module ranges, segment offsets) and
