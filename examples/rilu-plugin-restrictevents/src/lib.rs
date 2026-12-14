@@ -487,6 +487,48 @@ fn site_perform(data: &mut [u8]) -> u32 {
     }
 }
 
+/// Cache-needle gate (guest-located, run 49344261033): dyld's
+/// first cache page is at file offset `0x385000`; the string
+/// `/usr/lib/dyld` sits at in-page offset `0x7A4`.
+const NEEDLE_PAGE_OFF: u64 = 0x38_5000;
+/// In-page offset of the needle string.
+const NEEDLE_IN_PAGE: usize = 0x7A4;
+/// Needle bytes (expected-bytes discipline).
+const NEEDLE_BYTES: &[u8] = b"/usr/lib/dyld";
+/// Needle page seen while armed.
+static NEEDLE_SEEN: AtomicBool = AtomicBool::new(false);
+/// Needle flip already attempted.
+static NEEDLE_DONE: AtomicBool = AtomicBool::new(false);
+/// Needle flip landed (byte currently flipped by us).
+static NEEDLE_FLIPPED: AtomicBool = AtomicBool::new(false);
+/// Flipped byte re-observed on a later validation (persistence).
+static NEEDLE_PERSIST: AtomicBool = AtomicBool::new(false);
+
+/// Persistent needle edit (out-of-line): flip the needle's
+/// first byte in place (no restore), verify readback.
+/// Returns 1 = flipped now, 2 = already flipped (persisted),
+/// 3 = unexpected bytes.
+#[inline(never)]
+fn needle_perform(data: &mut [u8]) -> u32 {
+    let end = NEEDLE_IN_PAGE.saturating_add(NEEDLE_BYTES.len());
+    let Some(window) = data.get(NEEDLE_IN_PAGE..end) else {
+        return 3;
+    };
+    if window != NEEDLE_BYTES {
+        return if window.first() == Some(&0xD0) && window.get(1..) == NEEDLE_BYTES.get(1..) {
+            2
+        } else {
+            3
+        };
+    }
+    let Some(slot) = data.get_mut(NEEDLE_IN_PAGE) else {
+        return 3;
+    };
+    let orig_byte = *slot;
+    *slot = !orig_byte;
+    if *slot == !orig_byte { 1 } else { 3 }
+}
+
 /// Offset-aware `cs_validate_page` callback (the `revgated`
 /// carrier): call `orig` first, then — only for pages inside
 /// the libsystem file-offset range — attempt the bounded
@@ -524,6 +566,33 @@ fn cs_page_at_cb(
             }
             PATH0_COUNT.fetch_add(1, Ordering::AcqRel);
         }
+    }
+    // Cache-needle gate (guest-located page): persistent flip
+    // at the expected-bytes needle site in dyld's first cache
+    // page; a later validation re-observing the flipped byte
+    // proves persistence across validations.
+    if offset == NEEDLE_PAGE_OFF && is_shared_cache_path(path) {
+        NEEDLE_SEEN.store(true, Ordering::Release);
+        if !NEEDLE_DONE.swap(true, Ordering::AcqRel) {
+            match needle_perform(data) {
+                1 => {
+                    NEEDLE_FLIPPED.store(true, Ordering::Release);
+                    GATED_OUTCOME.store(1, Ordering::Release);
+                    return 1;
+                }
+                2 => {
+                    NEEDLE_PERSIST.store(true, Ordering::Release);
+                }
+                _ => {
+                    if GATED_OUTCOME.load(Ordering::Acquire) == 0 {
+                        GATED_OUTCOME.store(2, Ordering::Release);
+                    }
+                }
+            }
+        } else if NEEDLE_FLIPPED.load(Ordering::Acquire) && needle_perform(data) == 2 {
+            NEEDLE_PERSIST.store(true, Ordering::Release);
+        }
+        return 0;
     }
     // dyld gate (guest-proven post-arm offset-0 validation,
     // PATH0 ring run 49175848665): flip+restore at dyld's
@@ -770,6 +839,12 @@ impl Plugin for RestrictEvents {
         if RANGE_SEEN.load(Ordering::Acquire) {
             ctx.log_info("REV-GATED-RANGESEEN");
         }
+        if NEEDLE_SEEN.load(Ordering::Acquire) {
+            ctx.log_info("REV-GATED-NEEDLESEEN");
+        }
+        if NEEDLE_PERSIST.load(Ordering::Acquire) {
+            ctx.log_info("REV-GATED-PERSIST");
+        }
         if DISK_SEEN.load(Ordering::Acquire) {
             ctx.log_info("REV-GATED-DISKSEEN");
         }
@@ -789,6 +864,12 @@ impl Plugin for RestrictEvents {
             1 => ctx.log_info("REV-GATED-OK"),
             2 => ctx.log_info("REV-GATED-NOOP"),
             _ => {}
+        }
+        if NEEDLE_SEEN.load(Ordering::Acquire) {
+            ctx.log_info("REV-GATED-NEEDLESEEN");
+        }
+        if NEEDLE_PERSIST.load(Ordering::Acquire) {
+            ctx.log_info("REV-GATED-PERSIST");
         }
         // Diag: dump recorded offset-0 validation path tails.
         for slot_idx in 0..PATH0_COUNT.load(Ordering::Acquire).min(8) {
