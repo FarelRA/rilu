@@ -278,7 +278,185 @@ pub fn phase_b() {
     rilu_murky::log_str(2, "rilu: phase B done (user-ready, root mounted)");
     crate::registry::deliver_user_ready();
     kstop_selftest();
+    dyld_needle_scan();
     start_kext_polling();
+}
+
+/// DIAG: locate dyld's cache image range and scan it for the
+/// probe needles (`/usr/lib/dyld`, `libdyld`); dump file offsets.
+#[allow(clippy::too_many_lines)] // bounded diag
+fn dyld_needle_scan() {
+    const PATHS: &[&core::ffi::CStr] = &[
+        c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64",
+        c"/System/Library/dyld/dyld_shared_cache_x86_64",
+    ];
+    const NEEDLE_SLASH: &[u8] = b"/usr/lib/dyld";
+    const NEEDLE_LIB: &[u8] = b"libdyld";
+    let hex64 = |tag: &[u8], v: u64| {
+        rilu_murky::serial_write(tag);
+        for i in 0..16u32 {
+            let shift = 60u32.saturating_sub(i.saturating_mul(4));
+            let nib = u8::try_from((v >> shift) & 0xF).unwrap_or(0);
+            let ch = if nib < 10 {
+                b'0'.saturating_add(nib)
+            } else {
+                b'a'.saturating_add(nib.saturating_sub(10))
+            };
+            rilu_murky::serial_write(&[ch]);
+        }
+        rilu_murky::serial_write(b"\n");
+    };
+    let mut head = [0u8; 1024];
+    let mut path: Option<&core::ffi::CStr> = None;
+    for cand in PATHS {
+        if rilu_murky::read_file_at(cand, 0, &mut head).is_ok() {
+            path = Some(cand);
+            break;
+        }
+    }
+    let Some(path) = path else {
+        rilu_murky::serial_write(b"RILU-DYLDSCAN-MISS\n");
+        return;
+    };
+    let Some(header) = rilu_pristine::cache::parse_header(&head) else {
+        return;
+    };
+    let map_off = usize::try_from(header.mapping_offset).unwrap_or(0);
+    let Some(map_bytes) = head.get(map_off..) else {
+        return;
+    };
+    let Some(mappings) = rilu_pristine::cache::parse_mappings(map_bytes, header.mapping_count)
+    else {
+        return;
+    };
+    // Find dyld image by exact install path.
+    let img_off = i64::try_from(header.images_text_offset).unwrap_or(0);
+    let total = usize::try_from(header.images_text_count).unwrap_or(0);
+    let mut chunk = [0u8; 2048];
+    let mut path_buf = [0u8; 256];
+    let mut range: Option<(u64, u64)> = None;
+    let mut start = 0usize;
+    while start < total && range.is_none() {
+        let want = total.saturating_sub(start).min(64);
+        let want_len = want.saturating_mul(32);
+        let Some(buf) = chunk.get_mut(..want_len) else {
+            return;
+        };
+        let off = img_off.saturating_add(i64::try_from(start).unwrap_or(0).saturating_mul(32));
+        if rilu_murky::read_file_at(path, off, buf).is_err() {
+            return;
+        }
+        let Some(images) =
+            rilu_pristine::cache::parse_images_text(buf, u32::try_from(want).unwrap_or(0))
+        else {
+            return;
+        };
+        for img in &images {
+            let Ok(n) = rilu_murky::read_file_at(path, i64::from(img.path_offset), &mut path_buf)
+            else {
+                continue;
+            };
+            let text = path_buf.get(..n).unwrap_or(&[]);
+            let text = match text.iter().position(|b| *b == 0) {
+                Some(z) => text.get(..z).unwrap_or(&[]),
+                None => text,
+            };
+            if text == b"/usr/lib/dyld" {
+                range = Some((img.load_address, u64::from(img.text_segment_size)));
+                break;
+            }
+        }
+        start = start.saturating_add(want);
+    }
+    let Some((load_addr, text_size)) = range else {
+        rilu_murky::serial_write(b"RILU-DYLDSCAN-NOIMG\n");
+        return;
+    };
+    hex64(b"RILU-DYLDSCAN-LOAD ", load_addr);
+    hex64(b"RILU-DYLDSCAN-SIZE ", text_size);
+    let Some(mut foff) = rilu_pristine::cache::to_file_offset(&mappings, load_addr) else {
+        return;
+    };
+    hex64(b"RILU-DYLDSCAN-FOFF ", foff);
+    let end = foff.saturating_add(text_size);
+    let mut found_slash = false;
+    let mut found_lib = false;
+    let mut cbuf = [0u8; 4096];
+    let mut carry = [0u8; 16];
+    let mut carry_len = 0usize;
+    while foff < end {
+        let want = 4096usize.min(usize::try_from(end.saturating_sub(foff)).unwrap_or(0));
+        if want == 0 {
+            break;
+        }
+        let Some(buf) = cbuf.get_mut(..want) else {
+            break;
+        };
+        if rilu_murky::read_file_at(path, i64::try_from(foff).unwrap_or(0), buf).is_err() {
+            break;
+        }
+        // Boundary-crossing check via carry+head join.
+        let mut joined = [0u8; 48];
+        if let (Some(dst), Some(src)) = (joined.get_mut(..carry_len), carry.get(..carry_len)) {
+            dst.copy_from_slice(src);
+        }
+        let head_len = want.min(16);
+        if let (Some(dst), Some(src)) = (
+            joined.get_mut(carry_len..carry_len.saturating_add(head_len)),
+            buf.get(..head_len),
+        ) {
+            dst.copy_from_slice(src);
+        }
+        let joined_len = carry_len.saturating_add(head_len);
+        let Some(hay_j) = joined.get(..joined_len) else {
+            break;
+        };
+        let base_j = foff.saturating_sub(u64::try_from(carry_len).unwrap_or(0));
+        for (needle, found, tag) in [
+            (NEEDLE_SLASH, &mut found_slash, &b"RILU-DYLDSCAN-SLASH "[..]),
+            (NEEDLE_LIB, &mut found_lib, &b"RILU-DYLDSCAN-LIB "[..]),
+        ] {
+            if *found {
+                continue;
+            }
+            if let Some(at) = hay_j.windows(needle.len()).position(|w| w == needle)
+                && at.saturating_add(needle.len()) > carry_len
+            {
+                hex64(tag, base_j.saturating_add(u64::try_from(at).unwrap_or(0)));
+                *found = true;
+            }
+        }
+        for (needle, found, tag) in [
+            (NEEDLE_SLASH, &mut found_slash, &b"RILU-DYLDSCAN-SLASH "[..]),
+            (NEEDLE_LIB, &mut found_lib, &b"RILU-DYLDSCAN-LIB "[..]),
+        ] {
+            if *found {
+                continue;
+            }
+            if let Some(at) = buf.windows(needle.len()).position(|w| w == needle) {
+                hex64(tag, foff.saturating_add(u64::try_from(at).unwrap_or(0)));
+                *found = true;
+            }
+        }
+        if found_slash && found_lib {
+            break;
+        }
+        let tail = 16.min(want);
+        if let (Some(dst), Some(src)) = (
+            carry.get_mut(..tail),
+            buf.get(want.saturating_sub(tail)..want),
+        ) {
+            dst.copy_from_slice(src);
+        }
+        carry_len = tail;
+        foff = foff.saturating_add(u64::try_from(want).unwrap_or(0));
+    }
+    if !found_slash {
+        rilu_murky::serial_write(b"RILU-DYLDSCAN-SLASH-NONE\n");
+    }
+    if !found_lib {
+        rilu_murky::serial_write(b"RILU-DYLDSCAN-LIB-NONE\n");
+    }
 }
 
 /// Guest proof for the `kmod_stop` refusal predicate (ADR-0012):
