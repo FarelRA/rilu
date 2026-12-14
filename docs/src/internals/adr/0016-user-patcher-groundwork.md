@@ -251,6 +251,27 @@ post-arm-validated target with a known needle, e.g. a future
 needle located inside dyld/libsystem ranges that do validate
 post-arm.
 
+## Addendum — validated-page intersection (negative)
+
+Two guest censuses intersected: every `/usr/lib/dyld` needle
+occurrence in dyld's cache range (file offsets 0x3857A4,
+0x41CEC7, 0x41EE30; run 49344261033 + census run 49364043659)
+versus the cache-file offsets actually validated post-arm
+(author ring, deterministic across runs: file offsets
+0x0000–0x3000 twice, plus LINKEDIT 0x243BC000–0x243C3000).
+Intersection: **empty** — dyld's TEXT pages (including the
+needle page at 0x385000) validate pre-arm only and never
+revalidate post-arm. The validated LINKEDIT window (first
+256 KiB) contains none of `/usr/lib/dyld`,
+`dyld_get_image_header`, or `libsystem_c` (run 49367949595).
+So a persistent flip at a needle site remains unobserved;
+the verified mutation on this carrier is still the dyld
+header flip+restore (metered, restored in-call). A future
+persistent edit needs a needle inside the validated LINKEDIT
+window or the file-offset-0 page set, located by a census of
+those exact ranges (strings there are symbol/path tables —
+mutation safety must be argued per site).
+
 ## Deferred (not in this slice)
 
 - Cache file parsing (module ranges, segment offsets) and
