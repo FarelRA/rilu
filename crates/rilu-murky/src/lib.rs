@@ -1538,6 +1538,8 @@ pub fn dict_get_object_osstring(dict: usize, key: usize) -> usize {
         if dict == 0 || key == 0 {
             return 0;
         }
+        // SAFETY: slot measured as OSDictionary::getObject(const
+        // OSString*) in WhateverGreen; dict/key are live objects.
         let f: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void = unsafe {
             core::mem::transmute::<u64, unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void>(
                 vcall_at(dict as *mut c_void, SLOT_OSDICT_GET_OBJECT_OSSTRING),
