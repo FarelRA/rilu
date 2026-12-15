@@ -555,20 +555,6 @@ pub fn poll_kexts() {
             }
         }
     }
-    #[cfg(not(feature = "host-mock"))]
-    if !HEADSTR_DONE.load(Ordering::Acquire) {
-        let mut probe = [0u8; 16];
-        if rilu_murky::read_file_at(
-            c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64",
-            0,
-            &mut probe,
-        )
-        .is_ok()
-        {
-            HEADSTR_DONE.store(true, Ordering::Release);
-            head_strings();
-        }
-    }
     if rilu_murky::kmod_list_head_addr() == 0 {
         return; // no list to poll (host-mock / pre-Phase-A)
     }
@@ -582,6 +568,20 @@ pub fn poll_kexts() {
     }
     for id in &gone {
         crate::registry::notify_kext_unloaded(*id);
+    }
+    #[cfg(not(feature = "host-mock"))]
+    if !HEADSTR_DONE.load(Ordering::Acquire) {
+        let mut probe = [0u8; 1024];
+        if rilu_murky::read_file_at(
+            c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64",
+            0,
+            &mut probe,
+        )
+        .is_ok()
+        {
+            HEADSTR_DONE.store(true, Ordering::Release);
+            head_strings();
+        }
     }
 }
 
