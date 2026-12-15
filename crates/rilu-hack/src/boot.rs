@@ -339,7 +339,7 @@ fn regwalk_into(
             break;
         }
         *budget = budget.saturating_sub(1);
-        let name = rilu_murky::entry_name(child);
+        let name = rilu_murky::entry_name(child, plane);
         if name.is_empty() {
             continue;
         }
@@ -353,7 +353,8 @@ fn regwalk_into(
             || name.windows(4).any(|w| w == b"PCI0");
         if interesting {
             rilu_murky::serial_write(b"RILU-REGWALK ");
-            if let Some(shown) = path.get(..160) {
+            let show_len = path.len().min(160);
+            if let Some(shown) = path.get(..show_len) {
                 rilu_murky::serial_write(shown);
             }
             rilu_murky::serial_write(b"\n");

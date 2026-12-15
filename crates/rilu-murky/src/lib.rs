@@ -1603,7 +1603,7 @@ pub fn iterator_next(iter: usize) -> usize {
 
 /// `IORegistryEntry::getName()` copied (max 63 bytes).
 #[must_use]
-pub fn entry_name(entry: usize) -> alloc::vec::Vec<u8> {
+pub fn entry_name(entry: usize, plane: usize) -> alloc::vec::Vec<u8> {
     #[cfg(not(feature = "host-mock"))]
     {
         let mut out = alloc::vec::Vec::new();
@@ -1611,14 +1611,14 @@ pub fn entry_name(entry: usize) -> alloc::vec::Vec<u8> {
             return out;
         }
         // SAFETY: slot measured as getName in Lilu.
-        let f: unsafe extern "C" fn(usize) -> *const c_char = unsafe {
+        let f: unsafe extern "C" fn(usize, usize) -> *const c_char = unsafe {
             core::mem::transmute::<u64, unsafe extern "C" fn(usize) -> *const c_char>(vcall_at(
                 entry as *mut c_void,
                 SLOT_GET_NAME,
             ))
         };
-        // SAFETY: slot measured as getName in Lilu; entry live.
-        let name = unsafe { f(entry) };
+        // SAFETY: slot measured as getName in Lilu; entry/plane live.
+        let name = unsafe { f(entry, plane) };
         if name.is_null() {
             return out;
         }
@@ -1640,7 +1640,7 @@ pub fn entry_name(entry: usize) -> alloc::vec::Vec<u8> {
     }
     #[cfg(feature = "host-mock")]
     {
-        let _ = entry;
+        let _ = (entry, plane);
         alloc::vec::Vec::new()
     }
 }
