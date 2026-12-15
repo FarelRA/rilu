@@ -29,6 +29,25 @@ rendezvouses text writes across CPUs.
   (CryptexFixup APFS patch, example `_version` patch/revert, hook
   entry jumps) on macOS 12–15 and 26 matrix legs.
 
+## Addendum — rendezvous re-attempts (2026-12-15, measured negative)
+
+The rendezvous was re-attempted three ways behind a boot arg,
+each guest-verified to fail at first patch (plugin
+registration): (1) NOSYNC spin-barrier with LAPIC-ID
+self-exclusion — raw LAPIC MMIO read faulted the guest (wild
+deref panic); (2) ALL-mask NOSYNC relying on mp.c's deferred
+local call — guest wedged at `PLUGIN-START` with no marker;
+(3) SMP-gated variant — identical wedge, since
+`smp_initialized` is already live by kext-load time and
+`mp_cpus_call` from the patch context (interrupts off, topo
+lock interactions, queue sniffing executing the local action
+inline) deadlocks. This matches Lilu's design conclusion:
+rendezvous from kext patch context is not viable, hence
+`setKernelWriting` local quiesce. The rendezvous code was
+removed; local quiesce stands as the final design, and the
+original plan's rendezvous requirement is formally retired
+by this ADR (deviation accepted, evidence above).
+
 ## Consequences / residual risk
 
 - Another CPU could in principle execute the target's first bytes

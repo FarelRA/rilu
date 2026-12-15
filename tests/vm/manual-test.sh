@@ -163,11 +163,6 @@ grep -qx "PLUGIN-OSBOOL-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # deterministic requirement; CAPTURED is evidence when won.
 grep -qx "PLUGIN-SLIDE-ARMED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "PLUGIN-SLIDE-READ-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
-# Rendezvous text-write quiesce (rilu.rendezvous=1): at least one
-# patch must have gone through mp_cpus_call parking.
-if [[ "${RILU_BOOTARGS_EXTRA:-}" == *"rilu.rendezvous"* ]]; then
-    grep -q "RILU-RENDEZVOUS-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
-fi
 # Dyld cache header/module summary (ABI 1.9): measured format is
 # Tahoe's (Darwin 25); older legs prove the attempt executed.
 if [[ "${RILU_MIN_KERNEL:-}" == 25* ]]; then
