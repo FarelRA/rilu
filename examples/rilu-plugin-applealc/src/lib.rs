@@ -11,9 +11,11 @@
 //! `revert_all` on stop.
 //!
 //! Documented deltas from the Lilu original (kernel half only):
-//! - Codec/controller enumeration, layout-id selection and
-//!   injection (`alcid` → `layout-id` property write on HDEF)
-//!   need a device-property write API Rilu v1 lacks.
+//! - Codec/controller enumeration and layout-id selection
+//!   need registry iteration (host-side measured primitives
+//!   exist in murky; no SDK surface yet). Injection itself
+//!   (`alcid` → `layout-id` property write) is ported below
+//!   and attempts on every boot.
 //! - All `routeMultiple` hooks (`AppleHDAController::start`,
 //!   probe/power/pin-config callbacks, entitlement forcing) need
 //!   call-original hooks on kext-provided `IOService` methods; the
@@ -24,9 +26,11 @@
 //! - Live erasure is not guest-proven in the QEMU recovery VM:
 //!   `AppleHDAController` never enumerates there (guest-proven:
 //!   no HDA-family kext in the poll enumeration even with an
-//!   `intel-hda` device attached, and no HDEF entry resolves by
-//!   any probed plane spelling — `ALC-LAYOUT-NOTFOUND`; macOS 26
-//!   also dropped `AppleHDA.kext`).
+//!   `intel-hda` device attached, no HDEF entry resolves by
+//!   any probed plane spelling — `ALC-LAYOUT-NOTFOUND` — and a
+//!   depth-3 service-plane registry walk finds no
+//!   HDEF/HDAC/Audio entry under `PCI0` (guest, run
+//!   49662009126); macOS 26 also dropped `AppleHDA.kext`).
 //!   The multi-occurrence scan is host-tested (pristine
 //!   `find_all_subslice`) and the single-occurrence lookup path
 //!   is guest-proven by `WhateverGreen`; treat live erasure as
