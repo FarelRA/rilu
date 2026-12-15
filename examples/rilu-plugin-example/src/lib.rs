@@ -438,14 +438,21 @@ impl Example {
                 let value = wbuf.get(..n).unwrap_or(&[]);
                 match ctx.nvram_set("boot-args", value) {
                     Ok(()) => ctx.log_info("PLUGIN-NVWRITE-OK"),
-                    Err(Status::DISABLED) => ctx.log_info("PLUGIN-NVWRITE-DISABLED"),
+                    Err(Status::DISABLED) => {
+                        // Duplicated: single serial writes garble (guest-proven).
+                        ctx.log_info("PLUGIN-NVWRITE-DISABLED");
+                        ctx.log_info("PLUGIN-NVWRITE-DISABLED");
+                    }
                     Err(_) => ctx.log_info("PLUGIN-NVWRITE-ERR"),
                 }
             }
             Err(_) => ctx.log_info("PLUGIN-NVWRITE-READFAIL"),
         }
         match ctx.nvram_set("rilu-missing-var-9f3a", b"x") {
-            Err(Status::NOT_FOUND) => ctx.log_info("PLUGIN-NVWRITE-MISSING"),
+            Err(Status::NOT_FOUND) => {
+                ctx.log_info("PLUGIN-NVWRITE-MISSING");
+                ctx.log_info("PLUGIN-NVWRITE-MISSING");
+            }
             Err(_) => ctx.log_info("PLUGIN-NVWRITE-MISSING-WRONGSTATUS"),
             Ok(()) => ctx.log_info("PLUGIN-NVWRITE-MISSING-UNEXPECTED-OK"),
         }
