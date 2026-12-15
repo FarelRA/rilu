@@ -288,13 +288,20 @@ pub fn phase_b() {
 #[cfg_attr(feature = "host-mock", allow(dead_code))]
 fn head_strings() {
     const CANDIDATES: &[(&core::ffi::CStr, &[u8])] = &[
+        // Legacy first: guest-proven resolvable in recovery VM
+        // (cryptex paths return NOT_FOUND there).
+        (c"/System/Library/dyld/dyld_shared_cache_x86_64", b"MAIN"),
+        (
+            c"/System/Library/dyld/dyld_shared_cache_x86_64.01",
+            b"SUB01",
+        ),
         (
             c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64",
-            b"MAIN",
+            b"MAINX",
         ),
         (
             c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64.01",
-            b"SUB01",
+            b"SUB01X",
         ),
     ];
     let hex64 = |tag: &[u8], v: u64| {
