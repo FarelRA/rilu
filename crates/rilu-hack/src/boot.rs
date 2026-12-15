@@ -521,6 +521,9 @@ fn start_kext_polling() {
 /// One-shot census completion latch (poll-loop driven).
 #[cfg_attr(feature = "host-mock", allow(dead_code))]
 static HEADSTR_DONE: AtomicBool = AtomicBool::new(false);
+/// One-shot tick diagnostic latch.
+#[cfg_attr(feature = "host-mock", allow(dead_code))]
+static HEADCHK_DONE: AtomicBool = AtomicBool::new(false);
 
 /// One listener poll: enumerate, diff against host state, notify.
 /// Runs on the delayed `thread_call` worker (thread context).
@@ -529,6 +532,29 @@ pub fn poll_kexts() {
     osbool_probe_poll();
     // Diag one-shot: run the head census once the cryptex
     // volume answers reads (it mounts after Phase B starts).
+    #[cfg(not(feature = "host-mock"))]
+    if !HEADCHK_DONE.swap(true, Ordering::AcqRel) {
+        rilu_murky::serial_write(b"RILU-HEADCHK-START\n");
+        let mut probe0 = [0u8; 16];
+        match rilu_murky::read_file_at(
+            c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64",
+            0,
+            &mut probe0,
+        ) {
+            Ok(n) => {
+                rilu_murky::serial_write(b"RILU-HEADCHK-OK ");
+                rilu_murky::serial_write(&probe0[..n.min(16)]);
+                rilu_murky::serial_write(b"\n");
+            }
+            Err(st) => {
+                rilu_murky::serial_write(match st {
+                    rilu_abi::Status::NOT_FOUND => b"RILU-HEADCHK-NF\n",
+                    rilu_abi::Status::UNSUPPORTED => b"RILU-HEADCHK-UN\n",
+                    _ => b"RILU-HEADCHK-IO\n",
+                });
+            }
+        }
+    }
     #[cfg(not(feature = "host-mock"))]
     if !HEADSTR_DONE.load(Ordering::Acquire) {
         let mut probe = [0u8; 16];
