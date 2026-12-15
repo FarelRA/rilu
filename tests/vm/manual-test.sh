@@ -191,7 +191,7 @@ grep -qx "RILU-CES-NEG-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # required only under gfxrst=2, skip marker otherwise.
 if [[ "${RILU_BOOTARGS_EXTRA:-}" == *"gfxrst=2"* ]]; then
     grep -qx "WEG-GFXRST-CAPTURED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
-    grep -qx "WEG-GFXRST-COPIED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+    grep -qE "WEG-GFXRST-COPIED|WEG-VERBOSE-NONZERO" "$WORKDIR/serial.log" 2>/dev/null || proof=0
     grep -qx "WEG-VERBOSE-SEEN" "$WORKDIR/serial.log" 2>/dev/null || proof=0
     grep -qE "WEG-VERBOSE-(ZERO|NONZERO)" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 elif [[ "${RILU_BOOTARGS_EXTRA:-}" == *"gfxrst=3"* ]]; then

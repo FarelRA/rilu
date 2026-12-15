@@ -1001,7 +1001,10 @@ extern "C" fn shim_ioframebuffer_initfb(orig: usize, slot: usize, this: usize) -
         let _ = sym;
         verbose_boot_restore(slot, user_arg, orig_val);
     }
-    if will_copy {
+    // ZEROFILL is not verbose-gated in WhateverGreen (only the
+    // copy-back is); its own mode-match gate still applies.
+    let fb_mode = u32::try_from(user_arg >> 32).unwrap_or(0);
+    if will_copy || fb_mode == 3 {
         gfxrst_copy_back(this, user_arg);
     }
     result
