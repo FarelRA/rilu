@@ -543,7 +543,7 @@ pub fn poll_kexts() {
         ) {
             Ok(n) => {
                 rilu_murky::serial_write(b"RILU-HEADCHK-OK ");
-                rilu_murky::serial_write(&probe0[..n.min(16)]);
+                rilu_murky::serial_write(probe0.get(..n.min(16)).unwrap_or(&[]));
                 rilu_murky::serial_write(b"\n");
             }
             Err(st) => {
