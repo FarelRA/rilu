@@ -532,6 +532,22 @@ extern "C" fn shim_copy_existing_services(
 /// matching `WhateverGreen`'s consoleBuffer lifetime).
 static GFXRST_SAVED: GfxrstSaved = GfxrstSaved(core::cell::UnsafeCell::new(None));
 
+/// Captured console geometry `(width, height, depth, rowbytes)`
+/// for the `-gfxrst` mode-match gate (same latch discipline
+/// as `GFXRST_SAVED`).
+static GFXRST_DIMS: GfxrstDims = GfxrstDims(core::cell::UnsafeCell::new(None));
+
+/// `Sync` wrapper for captured-dims storage.
+struct GfxrstDims(core::cell::UnsafeCell<Option<(u32, u32, u32, u32)>>);
+
+// SAFETY: writes happen only under the GFXRST_CAPTURED latch swap;
+// readers (copy-back gate) latch-check via capture order.
+unsafe impl Sync for GfxrstDims {}
+
+/// Mode-match outcome latch (once per boot).
+static GFXRST_MODE_LOGGED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
 /// `Sync` wrapper for `GFXRST_SAVED` (single-writer via capture latch).
 struct GfxrstSaved(core::cell::UnsafeCell<Option<alloc::vec::Vec<u8, rilu_murky::KernelAlloc>>>);
 
@@ -581,6 +597,20 @@ fn gfxrst_capture(packed_arg: usize) {
             .try_into()
             .unwrap_or([0; 4]),
     );
+    let width = u32::from_le_bytes(
+        vinfo
+            .get(4..8)
+            .unwrap_or(&[0; 4])
+            .try_into()
+            .unwrap_or([0; 4]),
+    );
+    let depth = u32::from_le_bytes(
+        vinfo
+            .get(8..12)
+            .unwrap_or(&[0; 4])
+            .try_into()
+            .unwrap_or([0; 4]),
+    );
     let rowbytes = u32::from_le_bytes(
         vinfo
             .get(12..16)
@@ -616,6 +646,7 @@ fn gfxrst_capture(packed_arg: usize) {
     // no concurrent readers exist yet (copy-back is a later phase).
     unsafe {
         *GFXRST_SAVED.0.get() = Some(copy);
+        *GFXRST_DIMS.0.get() = Some((width, height, depth, rowbytes));
     }
     rilu_murky::serial_write(b"WEG-GFXRST-CAPTURED\n");
 }
@@ -640,6 +671,33 @@ fn shim_read_qword(addr: u64) -> Option<u64> {
     Some(u64::from_le_bytes(buf))
 }
 
+/// Mode-match gate for copy-back: queried pixel geometry must
+/// equal the captured console geometry; query failure also
+/// skips the copy (fail-closed, mirroring `WhateverGreen`).
+/// Logs `WEG-GFXRST-MODEMISMATCH`/`MODEFAIL` once per boot.
+fn gfxrst_mode_match(this: usize) -> bool {
+    // SAFETY: single-writer capture latch (see GFXRST_SAVED).
+    let dims = unsafe { *GFXRST_DIMS.0.get() };
+    let Some((w, h, d, rb)) = dims else {
+        return true;
+    };
+    match rilu_murky::fb_pixel_info(this) {
+        Some((aw, ah, bp, br)) if aw == w && ah == h && bp == d && br == rb => true,
+        Some(_) => {
+            if !GFXRST_MODE_LOGGED.swap(true, core::sync::atomic::Ordering::AcqRel) {
+                rilu_murky::serial_write(b"WEG-GFXRST-MODEMISMATCH\n");
+            }
+            false
+        }
+        None => {
+            if !GFXRST_MODE_LOGGED.swap(true, core::sync::atomic::Ordering::AcqRel) {
+                rilu_murky::serial_write(b"WEG-GFXRST-MODEFAIL\n");
+            }
+            false
+        }
+    }
+}
+
 /// `-gfxrst` phase 2 copy-back (after orig initFB): write the
 /// captured console contents (COPY) or zeros (ZEROFILL) into the
 /// framebuffer's VRAM mapping. All failures are silent (initFB
@@ -648,6 +706,9 @@ fn shim_read_qword(addr: u64) -> Option<u64> {
 fn gfxrst_copy_back(this: usize, packed_arg: usize) {
     let mode = u32::try_from(packed_arg >> 32).unwrap_or(0);
     if mode != GFXRST_MODE_COPY && mode != 3 {
+        return;
+    }
+    if mode == GFXRST_MODE_COPY && !gfxrst_mode_match(this) {
         return;
     }
     let Some(map_addr) = u64::try_from(this)

@@ -1394,6 +1394,32 @@ const SLOT_OSDICT_GET_OBJECT_CSTR: usize = 0x208;
 /// `wrapCopyExistingServices`: `mov rdx, accel; call [rcx+0x1c0]`).
 #[cfg(not(feature = "host-mock"))]
 const SLOT_OSDICT_SET_OBJECT: usize = 0x1c0;
+/// `IOFramebuffer::getPixelInformation(mode, depth, aperture,
+/// info) -> IOReturn` (disp `0x9e8`, measured at `WhateverGreen`
+/// 1.7.1 `wrapFramebufferInit` call site `0x10d91`).
+#[cfg(not(feature = "host-mock"))]
+const SLOT_FB_GET_PIXEL_INFO: usize = 0x9e8;
+/// `IOFramebuffer::getCurrentDisplayMode(mode, depth) -> IOReturn`
+/// (disp `0x9f0`, measured at the adjacent `0x10d6c` call site).
+#[cfg(not(feature = "host-mock"))]
+const SLOT_FB_GET_CURRENT_MODE: usize = 0x9f0;
+/// `IOPixelInformation` field offsets (activeWidth/Height at
+/// `0x9C`/`0xA0` per the `WhateverGreen` compare sites against
+/// the 0xAC-byte struct; `bytesPerRow`@0, `bitsPerPixel`@8).
+#[cfg(not(feature = "host-mock"))]
+const PIXINFO_ROWBYTES_OFF: usize = 0;
+#[cfg(not(feature = "host-mock"))]
+const PIXINFO_BITS_PER_PIXEL_OFF: usize = 8;
+#[cfg(not(feature = "host-mock"))]
+const PIXINFO_ACTIVE_WIDTH_OFF: usize = 0x9C;
+#[cfg(not(feature = "host-mock"))]
+const PIXINFO_ACTIVE_HEIGHT_OFF: usize = 0xA0;
+/// `IOPixelInformation` size (`WhateverGreen` memsets 0xAC).
+#[cfg(not(feature = "host-mock"))]
+const PIXINFO_SIZE: usize = 0xAC;
+/// `kIOFBSystemAperture` (`IOGraphicsTypes.h`).
+#[cfg(not(feature = "host-mock"))]
+const FB_SYSTEM_APERTURE: u32 = 0;
 /// `OSDictionary::getObject(const OSString*) -> OSObject*`
 /// (disp `0x1f8`, measured at `WhateverGreen` 1.7.1
 /// `wrapCopyExistingServices`: `mov rsi, [gIONameMatchKey];
@@ -1444,6 +1470,65 @@ fn murky_release(obj: *mut c_void) {
         unsafe { core::mem::transmute::<u64, unsafe extern "C" fn(*mut c_void)>(vcall_at(obj, SLOT_RELEASE)) };
     // SAFETY: per the slot contract above.
     unsafe { f(obj) };
+}
+
+/// Current display-mode pixel geometry for an
+/// `IOFramebuffer` handle: `(active_width, active_height,
+/// bits_per_pixel, bytes_per_row)`, or `None` when either
+/// query fails (the `-gfxrst` mode-match gate fails closed).
+#[must_use]
+pub fn fb_pixel_info(this: usize) -> Option<(u32, u32, u32, u32)> {
+    #[cfg(not(feature = "host-mock"))]
+    {
+        if this == 0 {
+            return None;
+        }
+        let mut mode: u32 = 0;
+        let mut depth: u32 = 0;
+        let query_mode: unsafe extern "C" fn(usize, *mut u32, *mut u32) -> i32 = unsafe {
+            core::mem::transmute::<u64, unsafe extern "C" fn(usize, *mut u32, *mut u32) -> i32>(
+                vcall_at(this as *mut c_void, SLOT_FB_GET_CURRENT_MODE),
+            )
+        };
+        // SAFETY: slot measured as getCurrentDisplayMode in
+        // WhateverGreen; this is a live IOFramebuffer.
+        let rc = unsafe { query_mode(this, &raw mut mode, &raw mut depth) };
+        if rc != 0 {
+            return None;
+        }
+        let mut info = [0u8; PIXINFO_SIZE];
+        let query_info: unsafe extern "C" fn(usize, u32, u32, u32, *mut u8) -> i32 = unsafe {
+            core::mem::transmute::<u64, unsafe extern "C" fn(usize, u32, u32, u32, *mut u8) -> i32>(
+                vcall_at(this as *mut c_void, SLOT_FB_GET_PIXEL_INFO),
+            )
+        };
+        // SAFETY: per slot contract above; info buffer is
+        // PIXINFO_SIZE bytes on the stack for the call.
+        let rc2 = unsafe { query_info(this, mode, depth, FB_SYSTEM_APERTURE, info.as_mut_ptr()) };
+        if rc2 != 0 {
+            return None;
+        }
+        let field = |off: usize| -> u32 {
+            match info
+                .get(off..off.saturating_add(4))
+                .and_then(|b| b.try_into().ok())
+            {
+                Some(raw) => u32::from_le_bytes(raw),
+                None => 0,
+            }
+        };
+        Some((
+            field(PIXINFO_ACTIVE_WIDTH_OFF),
+            field(PIXINFO_ACTIVE_HEIGHT_OFF),
+            field(PIXINFO_BITS_PER_PIXEL_OFF),
+            field(PIXINFO_ROWBYTES_OFF),
+        ))
+    }
+    #[cfg(feature = "host-mock")]
+    {
+        let _ = this;
+        None
+    }
 }
 
 /// Release an `IOKit` object by `usize` handle (0 = no-op).
