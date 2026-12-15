@@ -378,21 +378,32 @@ pub fn ces_modernise(dict: usize, in_state: u32, options: u32) -> Result<bool, S
     if dict == 0 || in_state != KIO_SERVICE_MATCHED_STATE || options != 0 {
         return Ok(false);
     }
-    let name_obj = rilu_murky::dict_get_object_cstr(dict, c"IONameMatch");
+    // Matching-dict keys are interned symbols: resolve the
+    // gIONameMatchKey global and use the OSString* overloads
+    // (the const char* overload misses symbol keys — guest-proven).
+    let key = crate::with_host(|state: &mut crate::HostState| -> Result<usize, Status> {
+        let image = state.image.as_ref().ok_or(Status::NOT_FOUND)?;
+        let table = state.symbols.as_ref().ok_or(Status::NOT_FOUND)?;
+        let sym = table.resolve(image, &["_gIONameMatchKey"])?;
+        let mut buf = [0u8; 8];
+        KernelMemory.read_bytes(sym.addr, &mut buf)?;
+        Ok(usize::try_from(u64::from_le_bytes(buf)).map_err(|_| Status::IO)?)
+    })?;
+    if key == 0 {
+        return Err(Status::NOT_FOUND);
+    }
+    let name_obj = rilu_murky::dict_get_object_osstring(dict, key);
     if name_obj == 0 || !rilu_murky::osstring_equals_cstr(name_obj, c"Gen6Accelerator") {
         return Ok(false);
     }
     let accel = rilu_murky::osstring_from_cstr(c"IntelAccelerator");
-    let key = rilu_murky::osstring_from_cstr(c"IONameMatch");
-    if accel == 0 || key == 0 {
-        rilu_murky::os_release(accel);
-        rilu_murky::os_release(key);
+    if accel == 0 {
         return Err(Status::IO);
     }
     let ok = rilu_murky::dict_set_object(dict, key, accel);
-    // setObject retains both; drop our references (WEG pattern).
+    // setObject retains the value; drop our reference (WEG pattern).
+    // The key is the interned global: never released.
     rilu_murky::os_release(accel);
-    rilu_murky::os_release(key);
     Ok(ok)
 }
 
