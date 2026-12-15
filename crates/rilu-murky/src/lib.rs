@@ -1485,6 +1485,8 @@ pub fn fb_pixel_info(this: usize) -> Option<(u32, u32, u32, u32)> {
         }
         let mut mode: u32 = 0;
         let mut depth: u32 = 0;
+        // SAFETY: slot measured as getCurrentDisplayMode in
+        // WhateverGreen; this is a live IOFramebuffer.
         let query_mode: unsafe extern "C" fn(usize, *mut u32, *mut u32) -> i32 = unsafe {
             core::mem::transmute::<u64, unsafe extern "C" fn(usize, *mut u32, *mut u32) -> i32>(
                 vcall_at(this as *mut c_void, SLOT_FB_GET_CURRENT_MODE),
@@ -1497,6 +1499,8 @@ pub fn fb_pixel_info(this: usize) -> Option<(u32, u32, u32, u32)> {
             return None;
         }
         let mut info = [0u8; PIXINFO_SIZE];
+        // SAFETY: slot measured as getPixelInformation in
+        // WhateverGreen; buffer is PIXINFO_SIZE bytes.
         let query_info: unsafe extern "C" fn(usize, u32, u32, u32, *mut u8) -> i32 = unsafe {
             core::mem::transmute::<u64, unsafe extern "C" fn(usize, u32, u32, u32, *mut u8) -> i32>(
                 vcall_at(this as *mut c_void, SLOT_FB_GET_PIXEL_INFO),
