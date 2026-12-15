@@ -317,7 +317,7 @@ fn ces_selftest() {
     if key_obj != 0 {
         let gen6 = rilu_murky::osstring_from_cstr(c"Gen6Accelerator");
         if gen6 != 0 {
-            rilu_murky::dict_set_object(dict, key_obj, gen6);
+            let _ = rilu_murky::dict_set_object(dict, key_obj, gen6);
             rilu_murky::os_release(gen6);
         }
     }
