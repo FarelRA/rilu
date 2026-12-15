@@ -833,6 +833,13 @@ static RENDEZVOUS_MODE: core::sync::atomic::AtomicU8 = core::sync::atomic::Atomi
 )]
 static RENDEZVOUS_OK_LOGGED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
+/// Pre-SMP fallback marker latch (once per boot).
+#[cfg_attr(
+    any(feature = "host-mock", not(target_arch = "x86_64")),
+    allow(dead_code)
+)]
+static RENDEZVOUS_NOSMP_LOGGED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 
 /// Resolve the rendezvous mode from the `rilu.rendezvous` boot
 /// arg (numeric 1 enables; anything else keeps local quiesce).
@@ -881,6 +888,21 @@ impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
             };
             let restore_if = prev_flags & 0x200 != 0;
             if mode != 2 {
+                return Ok(alloc::boxed::Box::new(LocalQuiesceGuard { restore_if })
+                    as alloc::boxed::Box<
+                        dyn rilu_pristine::journal::RendezvousGuard + '_,
+                    >);
+            }
+            // Before SMP init, mp_cpus_call runs the action
+            // inline on this CPU (mp.c `call_self` path) — a
+            // blocking barrier would deadlock. Fall back to
+            // local quiesce until rendezvous machinery is live.
+            // SAFETY: smp_initialized is a kernel boolean flag.
+            let smp_on = unsafe { core::ptr::addr_of!(smp_initialized).read() };
+            if smp_on == 0 {
+                if !RENDEZVOUS_NOSMP_LOGGED.swap(true, core::sync::atomic::Ordering::AcqRel) {
+                    serial_write(b"RILU-RENDEZVOUS-NOSMP\n");
+                }
                 return Ok(alloc::boxed::Box::new(LocalQuiesceGuard { restore_if })
                     as alloc::boxed::Box<
                         dyn rilu_pristine::journal::RendezvousGuard + '_,
