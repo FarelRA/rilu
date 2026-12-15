@@ -281,105 +281,6 @@ pub fn phase_b() {
     start_kext_polling();
 }
 
-/// DIAG: dump printable strings (len >= 8) with file offsets
-/// in the first 16 KiB of the main cache and subcache `.01`
-/// (the post-arm validated offset-0 page set).
-#[allow(clippy::too_many_lines)] // bounded diag
-#[cfg_attr(feature = "host-mock", allow(dead_code))]
-fn head_strings() {
-    const CANDIDATES: &[(&core::ffi::CStr, &[u8])] = &[
-        // Legacy first: guest-proven resolvable in recovery VM
-        // (cryptex paths return NOT_FOUND there).
-        (c"/System/Library/dyld/dyld_shared_cache_x86_64", b"MAIN"),
-        (
-            c"/System/Library/dyld/dyld_shared_cache_x86_64.01",
-            b"SUB01",
-        ),
-        (
-            c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64",
-            b"MAINX",
-        ),
-        (
-            c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64.01",
-            b"SUB01X",
-        ),
-    ];
-    let hex64 = |tag: &[u8], v: u64| {
-        rilu_murky::serial_write(tag);
-        for i in 0..16u32 {
-            let shift = 60u32.saturating_sub(i.saturating_mul(4));
-            let nib = u8::try_from((v >> shift) & 0xF).unwrap_or(0);
-            let ch = if nib < 10 {
-                b'0'.saturating_add(nib)
-            } else {
-                b'a'.saturating_add(nib.saturating_sub(10))
-            };
-            rilu_murky::serial_write(&[ch]);
-        }
-        rilu_murky::serial_write(b" ");
-    };
-    rilu_murky::serial_write(b"RILU-HEADSTR-START\n");
-    for (path, tag) in CANDIDATES {
-        let mut buf = [0u8; 1024];
-        let mut foff: u64 = 0;
-        while foff < 0x4000 {
-            // Retry: the cryptex volume may mount after Phase B
-            // starts (guest: cache reads succeed only later).
-            let mut attempt = 0u32;
-            let mut last_status = rilu_abi::Status::IO;
-            let mut ok = false;
-            while attempt < 3000 {
-                match rilu_murky::read_file_at(path, i64::try_from(foff).unwrap_or(0), &mut buf) {
-                    Ok(_) => {
-                        ok = true;
-                        break;
-                    }
-                    Err(st) => {
-                        last_status = st;
-                        attempt = attempt.saturating_add(1);
-                    }
-                }
-            }
-            if !ok {
-                rilu_murky::serial_write(b"RILU-HEADSTR-READFAIL ");
-                rilu_murky::serial_write(tag);
-                rilu_murky::serial_write(match last_status {
-                    rilu_abi::Status::NOT_FOUND => b"N\n",
-                    rilu_abi::Status::UNSUPPORTED => b"U\n",
-                    _ => b"I\n",
-                });
-                break;
-            }
-            let mut run_start = 0usize;
-            let mut i = 0usize;
-            while i < 1024 {
-                let b = buf.get(i).copied().unwrap_or(0);
-                if (0x20..0x7F).contains(&b) {
-                    i = i.saturating_add(1);
-                    continue;
-                }
-                let run_len = i.saturating_sub(run_start);
-                if run_len >= 8 {
-                    rilu_murky::serial_write(b"RILU-HEADSTR ");
-                    rilu_murky::serial_write(tag);
-                    rilu_murky::serial_write(b" ");
-                    hex64(
-                        b"",
-                        foff.saturating_add(u64::try_from(run_start).unwrap_or(0)),
-                    );
-                    if let Some(shown) = buf.get(run_start..i) {
-                        rilu_murky::serial_write(shown);
-                    }
-                    rilu_murky::serial_write(b"\n");
-                }
-                run_start = i.saturating_add(1);
-                i = i.saturating_add(1);
-            }
-            foff = foff.saturating_add(1024);
-        }
-    }
-}
-
 /// Guest proof for the `kmod_stop` refusal predicate (ADR-0012):
 /// Phase B has no plugin unload channel in the recovery VM, so
 /// the self-test drives the shared predicate directly — apply a
@@ -525,13 +426,6 @@ fn start_kext_polling() {
     }
 }
 
-/// One-shot census completion latch (poll-loop driven).
-#[cfg_attr(feature = "host-mock", allow(dead_code))]
-static HEADSTR_DONE: AtomicBool = AtomicBool::new(false);
-/// One-shot tick diagnostic latch.
-#[cfg_attr(feature = "host-mock", allow(dead_code))]
-static HEADCHK_DONE: AtomicBool = AtomicBool::new(false);
-
 /// One listener poll: enumerate, diff against host state, notify.
 /// Runs on the delayed `thread_call` worker (thread context).
 pub fn poll_kexts() {
@@ -539,29 +433,6 @@ pub fn poll_kexts() {
     osbool_probe_poll();
     // Diag one-shot: run the head census once the cryptex
     // volume answers reads (it mounts after Phase B starts).
-    #[cfg(not(feature = "host-mock"))]
-    if !HEADCHK_DONE.swap(true, Ordering::AcqRel) {
-        rilu_murky::serial_write(b"RILU-HEADCHK-START\n");
-        let mut probe0 = [0u8; 16];
-        match rilu_murky::read_file_at(
-            c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64",
-            0,
-            &mut probe0,
-        ) {
-            Ok(n) => {
-                rilu_murky::serial_write(b"RILU-HEADCHK-OK ");
-                rilu_murky::serial_write(probe0.get(..n.min(16)).unwrap_or(&[]));
-                rilu_murky::serial_write(b"\n");
-            }
-            Err(st) => {
-                rilu_murky::serial_write(match st {
-                    rilu_abi::Status::NOT_FOUND => b"RILU-HEADCHK-NF\n",
-                    rilu_abi::Status::UNSUPPORTED => b"RILU-HEADCHK-UN\n",
-                    _ => b"RILU-HEADCHK-IO\n",
-                });
-            }
-        }
-    }
     if rilu_murky::kmod_list_head_addr() == 0 {
         return; // no list to poll (host-mock / pre-Phase-A)
     }
@@ -575,39 +446,6 @@ pub fn poll_kexts() {
     }
     for id in &gone {
         crate::registry::notify_kext_unloaded(*id);
-    }
-    #[cfg(not(feature = "host-mock"))]
-    if !HEADSTR_DONE.load(Ordering::Acquire) {
-        let mut probe = [0u8; 1024];
-        // Cryptex path may never resolve in the recovery VM
-        // (guest: service succeeds via the legacy path), so
-        // probe both candidates like the cache service does.
-        let probed = rilu_murky::read_file_at(
-            c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64",
-            0,
-            &mut probe,
-        )
-        .or_else(|_| {
-            rilu_murky::read_file_at(
-                c"/System/Library/dyld/dyld_shared_cache_x86_64",
-                0,
-                &mut probe,
-            )
-        });
-        match probed {
-            Ok(_) => {
-                rilu_murky::serial_write(b"RILU-HEADPROBE-OK\n");
-                HEADSTR_DONE.store(true, Ordering::Release);
-                head_strings();
-            }
-            Err(st) => {
-                rilu_murky::serial_write(match st {
-                    rilu_abi::Status::NOT_FOUND => b"RILU-HEADPROBE-NF\n",
-                    rilu_abi::Status::UNSUPPORTED => b"RILU-HEADPROBE-UN\n",
-                    _ => b"RILU-HEADPROBE-IO\n",
-                });
-            }
-        }
     }
 }
 

@@ -293,6 +293,27 @@ at offset-first integer compares; string/path work belongs
 to the memoized shim path used sparingly, exactly as the
 spike discipline established.
 
+## Addendum — offset-0 census: only the magic (negative)
+
+Strings census of the post-arm validated offset-0 page set
+(first 16 KiB of main cache and subcache `.01`, guest run
+49462173716): the **only** printable string ≥8 chars in
+either file is the cache magic `dyld_v1  x86_64` at offset
+0. (Census had to move into the kext poll loop gated on
+readability: the cryptex paths never resolve in the recovery
+VM — 346 `NOT_FOUND` probes — while the legacy paths do;
+Phase-B-direct reads raced the mount.) A persistent flip of
+the magic byte is rejected on safety grounds: dyld cache
+validity checks read that magic when a cache mapping is
+established, so a persistent mutation risks rejecting the
+cache for later mappings. With the LINKEDIT window also
+string-free in its validated extent, no provably inert
+persistent-edit site exists on this carrier in the recovery
+window. The mutation ceiling here is flip+readback+restore
+(proven, `REV-GATED-OK`); persistent edits need a target
+validated post-arm with a safety-argued site, which the
+recovery guest does not offer.
+
 ## Deferred (not in this slice)
 
 - Cache file parsing (module ranges, segment offsets) and
