@@ -621,7 +621,7 @@ mod tests {
         assert!(snap.contains("\"name\": \"HostApiV1\", \"size\": 152"));
         assert!(snap.contains("\"name\": \"PluginDescriptorV1\", \"size\": 184"));
         assert!(snap.contains("\"name\": \"KextInfoV1\", \"size\": 80"));
-        assert!(snap.contains("\"name\": \"SymbolApiV1\", \"size\": 40"));
+        assert!(snap.contains("\"name\": \"SymbolApiV1\", \"size\": 48"));
     }
 
     #[test]
