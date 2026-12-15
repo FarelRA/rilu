@@ -302,7 +302,22 @@ static HOOK_SLOT_FIRED: [core::sync::atomic::AtomicBool; 4] = [
     core::sync::atomic::AtomicBool::new(false),
 ];
 
-fn hook_slot_claim(callback: usize, arg: usize) -> Option<usize> {
+/// Per-slot plugin token (for ABI service calls from shims).
+static HOOK_SLOT_TOKEN: [core::sync::atomic::AtomicU32; 4] = [
+    core::sync::atomic::AtomicU32::new(0),
+    core::sync::atomic::AtomicU32::new(0),
+    core::sync::atomic::AtomicU32::new(0),
+    core::sync::atomic::AtomicU32::new(0),
+];
+
+/// Token recorded for a claimed slot (0 ifnone).
+fn hook_slot_token(slot: usize) -> u32 {
+    HOOK_SLOT_TOKEN
+        .get(slot)
+        .map_or(0, |c| c.load(core::sync::atomic::Ordering::Acquire))
+}
+
+fn hook_slot_claim(callback: usize, arg: usize, token: u32) -> Option<usize> {
     for (slot, cell) in HOOK_SLOT_CB.iter().enumerate() {
         if cell
             .compare_exchange(
@@ -315,6 +330,9 @@ fn hook_slot_claim(callback: usize, arg: usize) -> Option<usize> {
         {
             if let Some(arg_cell) = HOOK_SLOT_ARG.get(slot) {
                 arg_cell.store(arg, core::sync::atomic::Ordering::Release);
+            }
+            if let Some(tok_cell) = HOOK_SLOT_TOKEN.get(slot) {
+                tok_cell.store(token, core::sync::atomic::Ordering::Release);
             }
             return Some(slot);
         }
@@ -470,6 +488,36 @@ extern "C" fn shim_copy_existing_services(
         // SAFETY: per trampoline contract above.
         unsafe { orig_target(service, d, o, m) }
     };
+    // Accelerator modernisation (arg bit0, set by the author at
+    // registration): rewrite Gen6Accelerator name matches in
+    // the matching dictionary via the host service before the
+    // author callback (and orig) run. `service` is the matching
+    // dictionary (static target arg1); `dict` carries inState.
+    if user_arg & 1 != 0
+        && let Some(host) = host_api()
+        && !host.device.is_null()
+    {
+        // SAFETY: bootstrap-validated host table.
+        let device = unsafe { &*host.device };
+        if let Some(rewrite) = device.ces_modernise {
+            let mut rewritten = 0u32;
+            let token = hook_slot_token(slot);
+            // SAFETY: ces_modernise signature per ABI 1.11;
+            // out storage lives for the call.
+            let st = unsafe {
+                rewrite(
+                    token,
+                    service,
+                    u32::try_from(dict).unwrap_or(u32::MAX),
+                    options,
+                    &raw mut rewritten,
+                )
+            };
+            if !st.is_error() && rewritten != 0 {
+                rilu_murky::serial_write(b"HOOKCES-REWRITTEN\n");
+            }
+        }
+    }
     let cb: rilu_plugin::CopyExistingServicesCallback =
         // SAFETY: cb_addr came from a CopyExistingServicesCallback fn
         // pointer registered through SysBackend::hook_create.
@@ -1649,22 +1697,22 @@ impl HostBackend for SysBackend {
         // receives a safe call-original handle (and, for id 1, the
         // resolved vnode path + page slice).
         let (host_callback, host_arg) = if hook_id == 0 {
-            let slot = hook_slot_claim(callback, arg).ok_or(Status::NO_MEMORY)?;
+            let slot = hook_slot_claim(callback, arg, token).ok_or(Status::NO_MEMORY)?;
             (shim_addr(), slot)
         } else if hook_id == 1 {
-            let slot = hook_slot_claim(callback, arg).ok_or(Status::NO_MEMORY)?;
+            let slot = hook_slot_claim(callback, arg, token).ok_or(Status::NO_MEMORY)?;
             (shim_addr_page(), slot)
         } else if hook_id == 2 {
             // copyExistingServices (kernel scope, ABI 1.6).
-            let slot = hook_slot_claim(callback, arg).ok_or(Status::NO_MEMORY)?;
+            let slot = hook_slot_claim(callback, arg, token).ok_or(Status::NO_MEMORY)?;
             (shim_addr_ces(), slot)
         } else if hook_id == 3 {
             // vm_shared_region_slide (kernel scope, ABI 1.7 groundwork).
-            let slot = hook_slot_claim(callback, arg).ok_or(Status::NO_MEMORY)?;
+            let slot = hook_slot_claim(callback, arg, token).ok_or(Status::NO_MEMORY)?;
             (shim_addr_slide(), slot)
         } else if hook_id == 4 {
             // cs_validate_page_at (kernel scope, offset-aware).
-            let slot = hook_slot_claim(callback, arg).ok_or(Status::NO_MEMORY)?;
+            let slot = hook_slot_claim(callback, arg, token).ok_or(Status::NO_MEMORY)?;
             (shim_addr_page_at(), slot)
         } else {
             (callback, arg)
@@ -1696,7 +1744,7 @@ impl HostBackend for SysBackend {
         // ioframebuffer_initfb (kext id 0) goes through the shim
         // slot table (safe call-original handle, ABI 1.6).
         let (host_callback, host_arg) = if kext_hook_id == 0 {
-            let slot = hook_slot_claim(callback, arg).ok_or(Status::NO_MEMORY)?;
+            let slot = hook_slot_claim(callback, arg, token).ok_or(Status::NO_MEMORY)?;
             (shim_addr_initfb(), slot)
         } else {
             (callback, arg)

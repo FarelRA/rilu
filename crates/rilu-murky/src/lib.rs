@@ -1243,7 +1243,7 @@ pub mod cpp_manifest;
 /// against the golden Lilu import set. Virtual dispatch (vtable
 /// slots) is experiment E6 and intentionally not exposed here.
 pub mod cpp {
-    use core::ffi::c_void;
+    use core::ffi::{c_char, c_void};
 
     /// `OSData::withBytes(data, len)` → retained `OSData*` (null on failure).
     ///
@@ -1304,6 +1304,29 @@ pub mod cpp {
             unsafe { super::cpp_manifest::ioregistry_root() }
         }
     }
+
+    /// `IOService::serviceMatching(name, table)` → retained
+    /// matching dictionary (new when `table` is null).
+    ///
+    /// # Safety
+    /// `name` must be NUL-terminated for the call; `table` must
+    /// be a live `OSDictionary` or null.
+    #[must_use]
+    pub unsafe fn ioservice_service_matching(
+        name: *const c_char,
+        table: *mut c_void,
+    ) -> *mut c_void {
+        #[cfg(feature = "host-mock")]
+        {
+            let _ = (name, table);
+            core::ptr::null_mut()
+        }
+        #[cfg(not(feature = "host-mock"))]
+        {
+            // SAFETY: per caller contract above.
+            unsafe { super::cpp_manifest::ioservice_service_matching(name, table) }
+        }
+    }
 }
 
 // ---- platform service backends ----------------------------------------------
@@ -1356,6 +1379,21 @@ const SLOT_OSSTRING_GET_LENGTH: usize = 0x130;
 /// `0x148`, same anchored derivation as `SLOT_OSSTRING_GET_LENGTH`).
 #[cfg(not(feature = "host-mock"))]
 const SLOT_OSSTRING_GET_CSTR: usize = 0x148;
+/// `OSString::isEqualTo(const char*) const -> bool` (slot 41; disp
+/// `0x158`, measured at Lilu `kern_mach.cpp` `CFBundleIdentifier`
+/// site and `WhateverGreen` `wrapCopyExistingServices` site).
+#[cfg(not(feature = "host-mock"))]
+const SLOT_OSSTRING_IS_EQUAL: usize = 0x158;
+/// `OSDictionary::getObject(const char*) -> OSObject*` (disp
+/// `0x208`, measured at Lilu `kern_mach.cpp` `_PrelinkLinkKASLROffsets`
+/// site: `lea rsi, string; call [rax+0x208]`).
+#[cfg(not(feature = "host-mock"))]
+const SLOT_OSDICT_GET_OBJECT_CSTR: usize = 0x208;
+/// `OSDictionary::setObject(const OSString*, OSObject*) -> bool`
+/// (disp `0x1c0`, measured at `WhateverGreen` 1.7.1
+/// `wrapCopyExistingServices`: `mov rdx, accel; call [rcx+0x1c0]`).
+#[cfg(not(feature = "host-mock"))]
+const SLOT_OSDICT_SET_OBJECT: usize = 0x1c0;
 
 /// Read the function pointer at `obj`'s vtable + `disp` and call it as
 /// `fn(this, arg) -> usize`-shaped signatures via transmute at the
@@ -1400,6 +1438,135 @@ fn murky_release(obj: *mut c_void) {
         unsafe { core::mem::transmute::<u64, unsafe extern "C" fn(*mut c_void)>(vcall_at(obj, SLOT_RELEASE)) };
     // SAFETY: per the slot contract above.
     unsafe { f(obj) };
+}
+
+/// Release an `IOKit` object by `usize` handle (0 = no-op).
+/// # Errors
+/// Never fails; null handles are ignored.
+pub fn os_release(obj: usize) {
+    #[cfg(not(feature = "host-mock"))]
+    {
+        murky_release(obj as *mut c_void);
+    }
+    #[cfg(feature = "host-mock")]
+    {
+        let _ = obj;
+    }
+}
+
+/// `OSString::withCString` retained object by usize handle (0 on failure).
+#[must_use]
+pub fn osstring_from_cstr(s: &core::ffi::CStr) -> usize {
+    #[cfg(not(feature = "host-mock"))]
+    {
+        // SAFETY: s is NUL-terminated caller storage for the call;
+        // withCString copies and returns a retained object or null.
+        let created = unsafe { osstring_with_cstring(s.as_ptr()) };
+        created as usize
+    }
+    #[cfg(feature = "host-mock")]
+    {
+        let _ = s;
+        0
+    }
+}
+
+/// `OSString::isEqualTo(const char*)` on a handle (false on null).
+#[must_use]
+pub fn osstring_equals_cstr(obj: usize, s: &core::ffi::CStr) -> bool {
+    #[cfg(not(feature = "host-mock"))]
+    {
+        if obj == 0 {
+            return false;
+        }
+        // SAFETY: slot 41 measured as OSString::isEqualTo in Lilu/WEG;
+        // obj is a live OSString (IONameMatch convention).
+        let f: unsafe extern "C" fn(*mut c_void, *const c_char) -> u8 = unsafe {
+            core::mem::transmute::<u64, unsafe extern "C" fn(*mut c_void, *const c_char) -> u8>(
+                vcall_at(obj as *mut c_void, SLOT_OSSTRING_IS_EQUAL),
+            )
+        };
+        // SAFETY: obj is a live OSString (IONameMatch convention);
+        // s is NUL-terminated for the call.
+        unsafe { f(obj as *mut c_void, s.as_ptr()) != 0 }
+    }
+    #[cfg(feature = "host-mock")]
+    {
+        let _ = (obj, s);
+        false
+    }
+}
+
+/// `OSDictionary::getObject(const char*)` by handle (0 on miss).
+#[must_use]
+pub fn dict_get_object_cstr(dict: usize, key: &core::ffi::CStr) -> usize {
+    #[cfg(not(feature = "host-mock"))]
+    {
+        if dict == 0 {
+            return 0;
+        }
+        // SAFETY: slot measured as OSDictionary::getObject(const char*)
+        // in Lilu; dict is a live OSDictionary.
+        let f: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void = unsafe {
+            core::mem::transmute::<
+                u64,
+                unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
+            >(vcall_at(dict as *mut c_void, SLOT_OSDICT_GET_OBJECT_CSTR))
+        };
+        // SAFETY: dict is a live OSDictionary; key is NUL-terminated.
+        unsafe { f(dict as *mut c_void, key.as_ptr()) as usize }
+    }
+    #[cfg(feature = "host-mock")]
+    {
+        let _ = (dict, key);
+        0
+    }
+}
+
+/// `OSDictionary::setObject(const OSString*, OSObject*) -> bool`.
+#[must_use]
+pub fn dict_set_object(dict: usize, key: usize, val: usize) -> bool {
+    #[cfg(not(feature = "host-mock"))]
+    {
+        if dict == 0 || key == 0 || val == 0 {
+            return false;
+        }
+        // SAFETY: slot measured as OSDictionary::setObject in
+        // WhateverGreen; dict/key/val are live retained objects.
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> u8 = unsafe {
+            core::mem::transmute::<
+                u64,
+                unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> u8,
+            >(vcall_at(dict as *mut c_void, SLOT_OSDICT_SET_OBJECT))
+        };
+        // SAFETY: dict/key/val are live retained IOKit objects;
+        // setObject retains key+val per IOKit contract.
+        unsafe { f(dict as *mut c_void, key as *mut c_void, val as *mut c_void) != 0 }
+    }
+    #[cfg(feature = "host-mock")]
+    {
+        let _ = (dict, key, val);
+        false
+    }
+}
+
+/// `IOService::serviceMatching(name, NULL)` retained dictionary
+/// handle (0 on failure). Creates a matching dictionary.
+#[must_use]
+pub fn ioservice_service_matching(name: &core::ffi::CStr) -> usize {
+    #[cfg(not(feature = "host-mock"))]
+    {
+        // SAFETY: name is NUL-terminated for the call; table NULL
+        // per header contract creates a new retained dictionary.
+        let created =
+            unsafe { cpp::ioservice_service_matching(name.as_ptr(), core::ptr::null_mut()) };
+        created as usize
+    }
+    #[cfg(feature = "host-mock")]
+    {
+        let _ = name;
+        0
+    }
 }
 
 impl rilu_pristine::services::DeviceBackend for MurkyDeviceBackend {

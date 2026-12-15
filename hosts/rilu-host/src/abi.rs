@@ -402,6 +402,7 @@ fn types() -> Vec<Ty> {
                 ("size", offset_of!(DeviceApiV1, size)),
                 ("abi", offset_of!(DeviceApiV1, abi)),
                 ("get_property", offset_of!(DeviceApiV1, get_property)),
+                ("ces_modernise", offset_of!(DeviceApiV1, ces_modernise)),
             ],
         },
         Ty {

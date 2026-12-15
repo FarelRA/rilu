@@ -54,6 +54,10 @@ _gIODTPlane
 # (Lilu kern_file.cpp pattern; VNOP_READ is the exported KPI dispatcher)
 _vnode_lookup
 _vnode_put
+# CES modernise self-test dict creation (ABI 1.11): IOService::serviceMatching
+# (iokit/IOKit/IOService.h: static OSDictionary* serviceMatching(const char*,
+# OSDictionary* = NULL)); symbol verified in golden Lilu import set.
+__ZN9IOService15serviceMatchingEPKcP12OSDictionary
 _vfs_context_create
 _vfs_context_rele
 _uio_create

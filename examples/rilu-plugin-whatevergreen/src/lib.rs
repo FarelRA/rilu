@@ -115,6 +115,11 @@ impl WhateverGreen {
     fn vit_done(&self) -> bool {
         self.mode & 8 != 0
     }
+    /// `igfxsnb=1` modernise flag (mode bit 6).
+    fn modernise(&self) -> bool {
+        self.mode & (1 << 6) != 0
+    }
+
     fn gfxrst(&self) -> u32 {
         u32::from((self.mode >> 4) & 3)
     }
@@ -163,6 +168,15 @@ impl Plugin for WhateverGreen {
             _ => 0,
         };
         mode |= u8::try_from(gfxrst.min(3)).unwrap_or(0) << 4;
+        // igfxsnb numeric boot arg (1 = moderniseAccelerator:
+        // Gen6Accelerator -> IntelAccelerator CES rewrite).
+        let mut sbuf = [0u8; 8];
+        if let Ok(n) = ctx.boot_arg("igfxsnb", &mut sbuf)
+            && let Some(first) = sbuf.first().filter(|_| n > 0)
+            && matches!(first, 1 | b'1')
+        {
+            mode |= 1 << 6;
+        }
         Ok(Self {
             mode,
             fbinit_hook: None,
@@ -173,7 +187,10 @@ impl Plugin for WhateverGreen {
     fn on_patcher_ready(&mut self, ctx: &mut Context<'_>) -> Result<()> {
         // copyExistingServices route subset (kernel scope): armed
         // Phase A so driver-matching calls after boot fire it.
-        match ctx.hook_copy_existing_services(ces_cb, 0) {
+        if self.modernise() {
+            ctx.log_info("WEG-CES-MODERNISE");
+        }
+        match ctx.hook_copy_existing_services(ces_cb, usize::from(self.modernise())) {
             Ok(handle) => match ctx.hook_enable(handle) {
                 Ok(()) => {
                     self.ces_hook = Some(handle);
