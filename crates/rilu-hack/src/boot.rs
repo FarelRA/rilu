@@ -278,7 +278,6 @@ pub fn phase_b() {
     rilu_murky::log_str(2, "rilu: phase B done (user-ready, root mounted)");
     crate::registry::deliver_user_ready();
     kstop_selftest();
-    head_strings();
     start_kext_polling();
 }
 
@@ -286,6 +285,7 @@ pub fn phase_b() {
 /// in the first 16 KiB of the main cache and subcache `.01`
 /// (the post-arm validated offset-0 page set).
 #[allow(clippy::too_many_lines)] // bounded diag
+#[cfg_attr(feature = "host-mock", allow(dead_code))]
 fn head_strings() {
     const CANDIDATES: &[(&core::ffi::CStr, &[u8])] = &[
         (
@@ -518,11 +518,31 @@ fn start_kext_polling() {
     }
 }
 
+/// One-shot census completion latch (poll-loop driven).
+#[cfg_attr(feature = "host-mock", allow(dead_code))]
+static HEADSTR_DONE: AtomicBool = AtomicBool::new(false);
+
 /// One listener poll: enumerate, diff against host state, notify.
 /// Runs on the delayed `thread_call` worker (thread context).
 pub fn poll_kexts() {
     #[cfg(not(feature = "host-mock"))]
     osbool_probe_poll();
+    // Diag one-shot: run the head census once the cryptex
+    // volume answers reads (it mounts after Phase B starts).
+    #[cfg(not(feature = "host-mock"))]
+    if !HEADSTR_DONE.load(Ordering::Acquire) {
+        let mut probe = [0u8; 16];
+        if rilu_murky::read_file_at(
+            c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64",
+            0,
+            &mut probe,
+        )
+        .is_ok()
+        {
+            HEADSTR_DONE.store(true, Ordering::Release);
+            head_strings();
+        }
+    }
     if rilu_murky::kmod_list_head_addr() == 0 {
         return; // no list to poll (host-mock / pre-Phase-A)
     }
