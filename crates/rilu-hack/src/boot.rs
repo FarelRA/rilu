@@ -313,7 +313,7 @@ fn head_strings() {
     };
     rilu_murky::serial_write(b"RILU-HEADSTR-START\n");
     for (path, tag) in CANDIDATES {
-        let mut buf = [0u8; 4096];
+        let mut buf = [0u8; 1024];
         let mut foff: u64 = 0;
         while foff < 0x4000 {
             if rilu_murky::read_file_at(path, i64::try_from(foff).unwrap_or(0), &mut buf).is_err() {
@@ -324,7 +324,7 @@ fn head_strings() {
             }
             let mut run_start = 0usize;
             let mut i = 0usize;
-            while i < 4096 {
+            while i < 1024 {
                 let b = buf.get(i).copied().unwrap_or(0);
                 if (0x20..0x7F).contains(&b) {
                     i = i.saturating_add(1);
@@ -347,7 +347,7 @@ fn head_strings() {
                 run_start = i.saturating_add(1);
                 i = i.saturating_add(1);
             }
-            foff = foff.saturating_add(4096);
+            foff = foff.saturating_add(1024);
         }
     }
 }
