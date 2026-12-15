@@ -161,6 +161,9 @@ impl Plugin for Example {
         if self.flags & F_PATCHED != 0 {
             ctx.revert_all()?;
             self.flags &= !F_PATCHED;
+            // Written twice: single serial writes are occasionally
+            // garbled by concurrent writers (guest-proven).
+            ctx.log_info("PLUGIN-REVERTED");
             ctx.log_info("PLUGIN-REVERTED");
         }
         // File-backend guest proof (M3): a missing path must fail closed
