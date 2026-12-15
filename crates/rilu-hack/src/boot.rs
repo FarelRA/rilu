@@ -572,15 +572,23 @@ pub fn poll_kexts() {
     #[cfg(not(feature = "host-mock"))]
     if !HEADSTR_DONE.load(Ordering::Acquire) {
         let mut probe = [0u8; 1024];
-        if rilu_murky::read_file_at(
+        match rilu_murky::read_file_at(
             c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64",
             0,
             &mut probe,
-        )
-        .is_ok()
-        {
-            HEADSTR_DONE.store(true, Ordering::Release);
-            head_strings();
+        ) {
+            Ok(_) => {
+                rilu_murky::serial_write(b"RILU-HEADPROBE-OK\n");
+                HEADSTR_DONE.store(true, Ordering::Release);
+                head_strings();
+            }
+            Err(st) => {
+                rilu_murky::serial_write(match st {
+                    rilu_abi::Status::NOT_FOUND => b"RILU-HEADPROBE-NF\n",
+                    rilu_abi::Status::UNSUPPORTED => b"RILU-HEADPROBE-UN\n",
+                    _ => b"RILU-HEADPROBE-IO\n",
+                });
+            }
         }
     }
 }
