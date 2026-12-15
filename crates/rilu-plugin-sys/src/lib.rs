@@ -548,6 +548,10 @@ unsafe impl Sync for GfxrstDims {}
 static GFXRST_MODE_LOGGED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 
+/// Zerofill-completed latch (once per boot).
+static GFXRST_ZEROFILLED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
 /// `Sync` wrapper for `GFXRST_SAVED` (single-writer via capture latch).
 struct GfxrstSaved(core::cell::UnsafeCell<Option<alloc::vec::Vec<u8, rilu_murky::KernelAlloc>>>);
 
@@ -675,12 +679,8 @@ fn shim_read_qword(addr: u64) -> Option<u64> {
 /// equal the captured console geometry; query failure also
 /// skips the copy (fail-closed, mirroring `WhateverGreen`).
 /// Logs `WEG-GFXRST-MODEMISMATCH`/`MODEFAIL` once per boot.
-fn gfxrst_mode_match(this: usize) -> bool {
-    // SAFETY: single-writer capture latch (see GFXRST_SAVED).
-    let dims = unsafe { *GFXRST_DIMS.0.get() };
-    let Some((w, h, d, rb)) = dims else {
-        return true;
-    };
+fn gfxrst_mode_match(this: usize, dims: (u32, u32, u32, u32)) -> bool {
+    let (w, h, d, rb) = dims;
     match rilu_murky::fb_pixel_info(this) {
         Some((aw, ah, bp, br)) if aw == w && ah == h && bp == d && br == rb => true,
         Some(_) => {
@@ -698,6 +698,74 @@ fn gfxrst_mode_match(this: usize) -> bool {
     }
 }
 
+fn gfxrst_zerofill(this: usize, dst_addr: u64, packed_arg: usize) {
+    // ZEROFILL: geometry from _vinfo (same resolve as capture).
+    let token = u32::try_from(packed_arg & 0xFFFF_FFFF).unwrap_or(0);
+    let Some(host) = host_api() else { return };
+    let backend = SysBackend {
+        host: Some(host),
+        token,
+    };
+    let Ok(sym) = backend.symbol(token, &["_vinfo"]) else {
+        return;
+    };
+    let mut vinfo = [0u8; 24];
+    if backend.read(token, sym, 0, &mut vinfo).is_err() {
+        return;
+    }
+    let height = u32::from_le_bytes(
+        vinfo
+            .get(0..4)
+            .unwrap_or(&[0; 4])
+            .try_into()
+            .unwrap_or([0; 4]),
+    );
+    let width = u32::from_le_bytes(
+        vinfo
+            .get(4..8)
+            .unwrap_or(&[0; 4])
+            .try_into()
+            .unwrap_or([0; 4]),
+    );
+    let depth = u32::from_le_bytes(
+        vinfo
+            .get(8..12)
+            .unwrap_or(&[0; 4])
+            .try_into()
+            .unwrap_or([0; 4]),
+    );
+    let rowbytes = u32::from_le_bytes(
+        vinfo
+            .get(12..16)
+            .unwrap_or(&[0; 4])
+            .try_into()
+            .unwrap_or([0; 4]),
+    );
+    // Mode-match gate (parity with COPY above and WEG):
+    // skip the zero-fill on mismatch/query failure.
+    if !gfxrst_mode_match(this, (width, height, depth, rowbytes)) {
+        return;
+    }
+    let total = usize::try_from(u64::from(rowbytes).saturating_mul(u64::from(height)))
+        .unwrap_or(usize::MAX);
+    if total == 0 || total > GFXRST_MAX_CAPTURE {
+        return;
+    }
+    let zeros = alloc::vec::Vec::<u8, rilu_murky::KernelAlloc>::new_in(rilu_murky::KernelAlloc);
+    let mut zeros = zeros;
+    if zeros.try_reserve_exact(total).is_err() {
+        return;
+    }
+    zeros.resize(total, 0);
+    if rilu_murky::KernelMemory
+        .write_bytes(dst_addr, &zeros)
+        .is_ok()
+        && !GFXRST_ZEROFILLED.swap(true, core::sync::atomic::Ordering::AcqRel)
+    {
+        rilu_murky::serial_write(b"WEG-GFXRST-ZEROFILLED\n");
+    }
+}
+
 /// `-gfxrst` phase 2 copy-back (after orig initFB): write the
 /// captured console contents (COPY) or zeros (ZEROFILL) into the
 /// framebuffer's VRAM mapping. All failures are silent (initFB
@@ -708,8 +776,14 @@ fn gfxrst_copy_back(this: usize, packed_arg: usize) {
     if mode != GFXRST_MODE_COPY && mode != 3 {
         return;
     }
-    if mode == GFXRST_MODE_COPY && !gfxrst_mode_match(this) {
-        return;
+    if mode == GFXRST_MODE_COPY {
+        // SAFETY: single-writer capture latch (see GFXRST_SAVED).
+        let dims = unsafe { *GFXRST_DIMS.0.get() };
+        if let Some(dims) = dims
+            && !gfxrst_mode_match(this, dims)
+        {
+            return;
+        }
     }
     let Some(map_addr) = u64::try_from(this)
         .unwrap_or(0)
@@ -763,52 +837,7 @@ fn gfxrst_copy_back(this: usize, packed_arg: usize) {
             rilu_murky::serial_write(b"WEG-GFXRST-COPIED\n");
         }
     } else {
-        // ZEROFILL: geometry from _vinfo (same resolve as capture).
-        let token = u32::try_from(packed_arg & 0xFFFF_FFFF).unwrap_or(0);
-        let Some(host) = host_api() else { return };
-        let backend = SysBackend {
-            host: Some(host),
-            token,
-        };
-        let Ok(sym) = backend.symbol(token, &["_vinfo"]) else {
-            return;
-        };
-        let mut vinfo = [0u8; 24];
-        if backend.read(token, sym, 0, &mut vinfo).is_err() {
-            return;
-        }
-        let height = u32::from_le_bytes(
-            vinfo
-                .get(0..4)
-                .unwrap_or(&[0; 4])
-                .try_into()
-                .unwrap_or([0; 4]),
-        );
-        let rowbytes = u32::from_le_bytes(
-            vinfo
-                .get(12..16)
-                .unwrap_or(&[0; 4])
-                .try_into()
-                .unwrap_or([0; 4]),
-        );
-        let total = usize::try_from(u64::from(rowbytes).saturating_mul(u64::from(height)))
-            .unwrap_or(usize::MAX);
-        if total == 0 || total > GFXRST_MAX_CAPTURE {
-            return;
-        }
-        let zeros = alloc::vec::Vec::<u8, rilu_murky::KernelAlloc>::new_in(rilu_murky::KernelAlloc);
-        let mut zeros = zeros;
-        if zeros.try_reserve_exact(total).is_err() {
-            return;
-        }
-        zeros.resize(total, 0);
-        if rilu_murky::KernelMemory
-            .write_bytes(dst_addr, &zeros)
-            .is_ok()
-            && !GFXRST_COPIED.swap(true, core::sync::atomic::Ordering::AcqRel)
-        {
-            rilu_murky::serial_write(b"WEG-GFXRST-COPIED\n");
-        }
+        gfxrst_zerofill(this, dst_addr, packed_arg);
     }
 }
 
