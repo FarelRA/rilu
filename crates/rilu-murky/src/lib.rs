@@ -853,10 +853,12 @@ fn rendezvous_mode_resolve() -> u8 {
 /// topology assumption does not hold).
 #[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
 fn local_apic_id() -> u32 {
-    // SAFETY: LAPIC ID register at the architectural MMIO base
-    // 0xFEE0_0000 + 0x20; volatile read has no side effects.
-    let id = unsafe { core::ptr::read_volatile(0xFEE0_0020 as *const u32) };
-    id >> 24
+    use rilu_pristine::journal::MemoryAccess as _;
+    let mut id_buf = [0u8; 4];
+    if KernelMemory.read_bytes(0xFEE0_0020, &mut id_buf).is_err() {
+        return u32::MAX;
+    }
+    u32::from_le_bytes(id_buf) >> 24
 }
 
 impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
