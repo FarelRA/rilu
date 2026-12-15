@@ -41,6 +41,15 @@ unsafe extern "C" {
     pub fn panic(fmt: *const c_char, ...) -> !;
     /// XNU `mp_ncpus`: number of processors (read-only after boot).
     pub static mp_ncpus: u32;
+    /// XNU `mp_cpus_call` (`osfmk/i386/mp.c`): invoke `action` on
+    /// the cpus in `mask`; mode 2 = NOSYNC (queued, returns
+    /// immediately). Action runs with interrupts disabled.
+    pub fn mp_cpus_call(
+        cpus: u64,
+        mode: u32,
+        action: Option<unsafe extern "C" fn(*mut c_void)>,
+        arg: *mut c_void,
+    ) -> u64;
     /// XNU `thread_call_allocate`.
     pub fn thread_call_allocate() -> *mut c_void;
     /// XNU `thread_call_setup`.
@@ -741,6 +750,116 @@ impl Drop for LocalQuiesceGuard {
 #[derive(Debug, Clone, Copy)]
 pub struct CpuRendezvous;
 
+/// Rendezvous state shared with the IPI action (leaked per
+/// rendezvous: actions may still read it after release).
+#[repr(C)]
+#[cfg_attr(
+    any(feature = "host-mock", not(target_arch = "x86_64")),
+    allow(dead_code)
+)]
+struct RendezvousState {
+    arrived: core::sync::atomic::AtomicUsize,
+    released: core::sync::atomic::AtomicBool,
+}
+
+/// IPI action: park this CPU until the writer releases it.
+/// Runs with interrupts disabled on the target CPU.
+#[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
+extern "C" fn rendezvous_action(arg: *mut c_void) {
+    if arg.is_null() {
+        return;
+    }
+    // SAFETY: arg is the leaked RendezvousState from quiesce().
+    let state = unsafe { &*(arg as *const RendezvousState) };
+    state
+        .arrived
+        .fetch_add(1, core::sync::atomic::Ordering::AcqRel);
+    while !state.released.load(core::sync::atomic::Ordering::Acquire) {
+        // SAFETY: pause is a bare hint instruction, no operands.
+        unsafe { core::arch::asm!("pause", options(nomem, nostack)) };
+    }
+}
+
+/// Rendezvous guard: releasing sets the flag (parked CPUs
+/// resume) and restores the local interrupt flag.
+#[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
+struct RendezvousGuard {
+    state: *mut RendezvousState,
+    restore_if: bool,
+    active: bool,
+}
+
+#[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
+impl rilu_pristine::journal::RendezvousGuard for RendezvousGuard {
+    fn release(&mut self) {
+        if self.active {
+            // SAFETY: state is the leaked rendezvous state for
+            // this acquire; actions only spin on `released`.
+            unsafe {
+                (*self.state)
+                    .released
+                    .store(true, core::sync::atomic::Ordering::Release);
+            }
+            self.active = false;
+        }
+        if self.restore_if {
+            // SAFETY: sti only re-enables interrupts we disabled.
+            unsafe { core::arch::asm!("sti", options(nomem, nostack)) };
+            self.restore_if = false;
+        }
+    }
+}
+
+#[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
+impl Drop for RendezvousGuard {
+    fn drop(&mut self) {
+        rilu_pristine::journal::RendezvousGuard::release(self);
+    }
+}
+
+/// Rendezvous mode latch: 0 = undecided, 1 = local quiesce
+/// (default), 2 = `mp_cpus_call` rendezvous (`rilu.rendezvous=1`).
+#[cfg_attr(
+    any(feature = "host-mock", not(target_arch = "x86_64")),
+    allow(dead_code)
+)]
+static RENDEZVOUS_MODE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+/// Successful-rendezvous marker latch (once per boot).
+#[cfg_attr(
+    any(feature = "host-mock", not(target_arch = "x86_64")),
+    allow(dead_code)
+)]
+static RENDEZVOUS_OK_LOGGED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+/// Resolve the rendezvous mode from the `rilu.rendezvous` boot
+/// arg (numeric 1 enables; anything else keeps local quiesce).
+#[cfg(not(feature = "host-mock"))]
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+fn rendezvous_mode_resolve() -> u8 {
+    let mut buf = [0u8; 8];
+    match boot_arg("rilu.rendezvous", &mut buf) {
+        Some(n) if n > 0 => match buf.first() {
+            Some(1 | b'1') => 2,
+            _ => 1,
+        },
+        _ => 1,
+    }
+}
+
+/// Local APIC ID (self-CPU exclusion mask bit; on QEMU-class
+/// topologies APIC IDs are the logical CPU numbers — the
+/// bounded arrival wait fails closed to `UNSUPPORTED` if the
+/// topology assumption does not hold).
+#[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
+fn local_apic_id() -> Option<u32> {
+    let mut id_buf = [0u8; 4];
+    if KernelMemory.read_bytes(0xFEE0_0020, &mut id_buf).is_err() {
+        return None;
+    }
+    Some(u32::from_le_bytes(id_buf) >> 24)
+}
+
 impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
     fn quiesce(
         &self,
@@ -753,9 +872,15 @@ impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
         }
         #[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
         {
+            use rilu_abi::Status;
+            // Resolve mode once (boot arg may vanish later).
+            let mut mode = RENDEZVOUS_MODE.load(core::sync::atomic::Ordering::Acquire);
+            if mode == 0 {
+                mode = rendezvous_mode_resolve();
+                RENDEZVOUS_MODE.store(mode, core::sync::atomic::Ordering::Release);
+            }
             let prev_flags: u64;
-            // SAFETY: pushf/pop reads RFLAGS into a register; cli then
-            // clears IF on this CPU. No memory operands are touched.
+            // SAFETY: pushf/pop reads RFLAGS; cli clears IF here.
             unsafe {
                 core::arch::asm!(
                     "pushf",
@@ -765,8 +890,80 @@ impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
                     options(nomem, nostack)
                 );
             };
-            Ok(alloc::boxed::Box::new(LocalQuiesceGuard {
-                restore_if: prev_flags & 0x200 != 0,
+            let restore_if = prev_flags & 0x200 != 0;
+            if mode != 2 {
+                return Ok(alloc::boxed::Box::new(LocalQuiesceGuard { restore_if })
+                    as alloc::boxed::Box<
+                        dyn rilu_pristine::journal::RendezvousGuard + '_,
+                    >);
+            }
+            // Rendezvous path: park other CPUs via NOSYNC IPI,
+            // wait (bounded) for arrival, else fail closed.
+            let ncpus = cpu_count();
+            let self_id = local_apic_id().unwrap_or(u32::MAX);
+            if ncpus < 2 || ncpus >= 64 || self_id >= ncpus {
+                if restore_if {
+                    // SAFETY: sti pairs with the cli above.
+                    unsafe { core::arch::asm!("sti", options(nomem, nostack)) };
+                }
+                return Err(Status::UNSUPPORTED);
+            }
+            let state_box = alloc::boxed::Box::new(RendezvousState {
+                arrived: core::sync::atomic::AtomicUsize::new(0),
+                released: core::sync::atomic::AtomicBool::new(false),
+            });
+            // Intentionally leaked: parked actions may still
+            // read `released` after this guard drops.
+            let state_ptr = alloc::boxed::Box::into_raw(state_box);
+            let others_mask: u64 = ((1u64 << ncpus) - 1) & !(1u64 << self_id);
+            // SAFETY: action signature per mp.c; state outlives
+            // the actions (leaked). Mode 2 = NOSYNC.
+            unsafe {
+                mp_cpus_call(
+                    others_mask,
+                    2,
+                    Some(rendezvous_action),
+                    state_ptr as *mut c_void,
+                )
+            };
+            let expected = (ncpus - 1) as usize;
+            let mut spins: u32 = 0;
+            loop {
+                // SAFETY: state_ptr is the leaked state above.
+                let arrived = unsafe {
+                    (*state_ptr)
+                        .arrived
+                        .load(core::sync::atomic::Ordering::Acquire)
+                };
+                if arrived >= expected {
+                    break;
+                }
+                spins = spins.saturating_add(1);
+                if spins > 2_000_000 {
+                    // Fail closed: release parked CPUs, restore
+                    // interrupts, report UNSUPPORTED (spec fallback).
+                    // SAFETY: per state contract above.
+                    unsafe {
+                        (*state_ptr)
+                            .released
+                            .store(true, core::sync::atomic::Ordering::Release);
+                    }
+                    if restore_if {
+                        // SAFETY: sti pairs with cli above.
+                        unsafe { core::arch::asm!("sti", options(nomem, nostack)) };
+                    }
+                    serial_write(b"RILU-RENDEZVOUS-TIMEOUT\n");
+                    return Err(Status::UNSUPPORTED);
+                }
+                core::hint::spin_loop();
+            }
+            if !RENDEZVOUS_OK_LOGGED.swap(true, core::sync::atomic::Ordering::AcqRel) {
+                serial_write(b"RILU-RENDEZVOUS-OK\n");
+            }
+            Ok(alloc::boxed::Box::new(RendezvousGuard {
+                state: state_ptr,
+                restore_if,
+                active: true,
             })
                 as alloc::boxed::Box<
                     dyn rilu_pristine::journal::RendezvousGuard + '_,
