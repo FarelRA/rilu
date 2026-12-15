@@ -852,11 +852,11 @@ fn rendezvous_mode_resolve() -> u8 {
 /// bounded arrival wait fails closed to `UNSUPPORTED` if the
 /// topology assumption does not hold).
 #[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
-fn local_apic_id() -> Option<u32> {
+fn local_apic_id() -> u32 {
     // SAFETY: LAPIC ID register at the architectural MMIO base
     // 0xFEE0_0000 + 0x20; volatile read has no side effects.
     let id = unsafe { core::ptr::read_volatile(0xFEE0_0020 as *const u32) };
-    Some(id >> 24)
+    id >> 24
 }
 
 impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
@@ -899,8 +899,8 @@ impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
             // Rendezvous path: park other CPUs via NOSYNC IPI,
             // wait (bounded) for arrival, else fail closed.
             let ncpus = cpu_count();
-            let self_id = local_apic_id().unwrap_or(u32::MAX);
-            if ncpus < 2 || ncpus >= 64 || self_id >= ncpus {
+            let self_id = local_apic_id();
+            if !(2..64u32).contains(&ncpus) || self_id >= ncpus {
                 if restore_if {
                     // SAFETY: sti pairs with the cli above.
                     unsafe { core::arch::asm!("sti", options(nomem, nostack)) };
@@ -914,7 +914,8 @@ impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
             // Intentionally leaked: parked actions may still
             // read `released` after this guard drops.
             let state_ptr = alloc::boxed::Box::into_raw(state_box);
-            let others_mask: u64 = ((1u64 << ncpus) - 1) & !(1u64 << self_id);
+            let others_mask: u64 = 1u64.checked_shl(ncpus).unwrap_or(0).wrapping_sub(1)
+                & !1u64.checked_shl(self_id).unwrap_or(0);
             // SAFETY: action signature per mp.c; state outlives
             // the actions (leaked). Mode 2 = NOSYNC.
             unsafe {
@@ -922,10 +923,10 @@ impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
                     others_mask,
                     2,
                     Some(rendezvous_action),
-                    state_ptr as *mut c_void,
+                    state_ptr.cast::<c_void>(),
                 )
             };
-            let expected = (ncpus - 1) as usize;
+            let expected = usize::try_from(ncpus.saturating_sub(1)).unwrap_or(0);
             let mut spins: u32 = 0;
             loop {
                 // SAFETY: state_ptr is the leaked state above.
