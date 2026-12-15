@@ -1394,6 +1394,12 @@ const SLOT_OSDICT_GET_OBJECT_CSTR: usize = 0x208;
 /// `wrapCopyExistingServices`: `mov rdx, accel; call [rcx+0x1c0]`).
 #[cfg(not(feature = "host-mock"))]
 const SLOT_OSDICT_SET_OBJECT: usize = 0x1c0;
+/// `OSDictionary::getObject(const OSString*) -> OSObject*`
+/// (disp `0x1f8`, measured at `WhateverGreen` 1.7.1
+/// `wrapCopyExistingServices`: `mov rsi, [gIONameMatchKey];
+/// call [rax+0x1f8]`).
+#[cfg(not(feature = "host-mock"))]
+const SLOT_OSDICT_GET_OBJECT_OSSTRING: usize = 0x1f8;
 
 /// Read the function pointer at `obj`'s vtable + `disp` and call it as
 /// `fn(this, arg) -> usize`-shaped signatures via transmute at the
@@ -1515,6 +1521,33 @@ pub fn dict_get_object_cstr(dict: usize, key: &core::ffi::CStr) -> usize {
         };
         // SAFETY: dict is a live OSDictionary; key is NUL-terminated.
         unsafe { f(dict as *mut c_void, key.as_ptr()) as usize }
+    }
+    #[cfg(feature = "host-mock")]
+    {
+        let _ = (dict, key);
+        0
+    }
+}
+
+/// `OSDictionary::getObject(const OSString*)` by handle
+/// (matching-dict lookup with symbol keys; 0 on miss).
+#[must_use]
+pub fn dict_get_object_osstring(dict: usize, key: usize) -> usize {
+    #[cfg(not(feature = "host-mock"))]
+    {
+        if dict == 0 || key == 0 {
+            return 0;
+        }
+        // SAFETY: slot measured as OSDictionary::getObject(const
+        // OSString*) in WhateverGreen; dict/key are live objects.
+        let f: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void = unsafe {
+            core::mem::transmute::<u64, unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void>(
+                vcall_at(dict as *mut c_void, SLOT_OSDICT_GET_OBJECT_OSSTRING),
+            )
+        };
+        // SAFETY: dict/key are live IOKit objects; key is the
+        // interned gIONameMatchKey symbol (or any OSString).
+        unsafe { f(dict as *mut c_void, key as *mut c_void) as usize }
     }
     #[cfg(feature = "host-mock")]
     {
