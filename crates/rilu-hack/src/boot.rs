@@ -312,7 +312,7 @@ fn regwalk_diag() {
         rilu_murky::serial_write(b"RILU-REGWALK-NOROOT\n");
         return;
     }
-    let mut budget: u32 = 256;
+    let mut budget: u32 = 4096;
     let mut path = alloc::vec::Vec::new();
     regwalk_into(root, plane, 0, &mut path, &mut budget);
     rilu_murky::serial_write(b"RILU-REGWALK-DONE\n");
@@ -346,7 +346,8 @@ fn regwalk_into(
         let saved = path.len();
         path.push(b'/');
         path.extend_from_slice(&name);
-        let interesting = name.windows(4).any(|w| w == b"HDEF")
+        let interesting = depth < 2
+            || name.windows(4).any(|w| w == b"HDEF")
             || name.windows(5).any(|w| w == b"Audio")
             || name.windows(4).any(|w| w == b"HDAC")
             || name.windows(4).any(|w| w == b"PCI0");
