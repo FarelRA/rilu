@@ -387,7 +387,7 @@ pub fn ces_modernise(dict: usize, in_state: u32, options: u32) -> Result<bool, S
         let sym = table.resolve(image, &["_gIONameMatchKey"])?;
         let mut buf = [0u8; 8];
         KernelMemory.read_bytes(sym.addr, &mut buf)?;
-        Ok(usize::try_from(u64::from_le_bytes(buf)).map_err(|_| Status::IO)?)
+        usize::try_from(u64::from_le_bytes(buf)).map_err(|_| Status::IO)
     })?;
     if key == 0 {
         return Err(Status::NOT_FOUND);
