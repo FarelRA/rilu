@@ -270,6 +270,7 @@ fn types() -> Vec<Ty> {
                 ("resolve_in_kext", offset_of!(SymbolApiV1, resolve_in_kext)),
                 ("read", offset_of!(SymbolApiV1, read)),
                 ("symbol_size", offset_of!(SymbolApiV1, symbol_size)),
+                ("write_byte", offset_of!(SymbolApiV1, write_byte)),
             ],
         },
         Ty {
