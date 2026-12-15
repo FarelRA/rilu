@@ -184,6 +184,13 @@ fi
 # Device-property write round-trip (WhateverGreen framebuffer
 # injection mechanism) + AppleALC layout-id attempt outcome.
 grep -qx "WEG-FB-VERIFIED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# igfxonln parsing parity (boot-arg presence markers).
+if [[ "${RILU_BOOTARGS_EXTRA:-}" == *"igfxonln="* ]]; then
+    grep -qx "WEG-ONLN-ARMED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+fi
+if [[ "${RILU_BOOTARGS_EXTRA:-}" == *"igfxonlnfbs="* ]]; then
+    grep -qx "WEG-ONLN-CUSTOMISED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+fi
 # CES modernise service self-test (ABI 1.11, synthetic dict).
 grep -qx "RILU-CES-REWRITE-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 grep -qx "RILU-CES-NEG-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
