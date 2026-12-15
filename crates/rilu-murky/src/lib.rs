@@ -857,6 +857,8 @@ fn rendezvous_mode_resolve() -> u8 {
 }
 
 impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
+    // Bounded quiesce state machine (local + rendezvous paths).
+    #[allow(clippy::too_many_lines)]
     fn quiesce(
         &self,
     ) -> Result<alloc::boxed::Box<dyn rilu_pristine::journal::RendezvousGuard + '_>, rilu_abi::Status>
