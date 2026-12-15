@@ -26,9 +26,6 @@ _thread_call_enter_delayed
 _nanoseconds_to_absolutetime
 # CPU rendezvous for text patches: osfmk/x86_64/mp.c (experiment E3 gates availability at runtime)
 _mp_ncpus
-# Rendezvous quiesce (rilu.rendezvous=1): osfmk/i386/mp.c mp_cpus_call
-_mp_cpus_call
-_smp_initialized
 # Monotonic clock: osfmk/x86_64/machdep.c (mach_absolute_time)
 _mach_absolute_time
 # Simple locks: libkern/OSTypes / IOKit IOLock (IOSimpleLock*)
