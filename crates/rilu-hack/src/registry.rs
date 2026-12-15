@@ -779,6 +779,21 @@ pub fn symbols_read(token: u32, handle: u64, offset: u64, out: &mut [u8]) -> Res
     KernelMemory.read_bytes(addr, out)
 }
 
+/// `SymbolApiV1::write_byte` (@since 1.12): single-byte write
+/// inside the symbol region (bounds-checked like `symbols_read`).
+/// # Errors
+/// `UNSUPPORTED` without `SYMBOL_READ`; `NOT_FOUND` outside region.
+pub fn symbols_write_byte(token: u32, handle: u64, offset: u64, val: u8) -> Result<(), Status> {
+    require_cap(token, rilu_abi::CAP_SYMBOL_READ)?;
+    let entry = with_host(|state: &mut HostState| handle_entry(state, token, handle))?;
+    let addr = entry.addr.checked_add(offset).ok_or(Status::NOT_FOUND)?;
+    let end = addr.checked_add(1).ok_or(Status::NOT_FOUND)?;
+    if end > entry.region_end {
+        return Err(Status::NOT_FOUND);
+    }
+    KernelMemory.write_bytes(addr, &[val])
+}
+
 /// `SymbolApiV1::symbol_size` (0 = unknown).
 /// # Errors
 /// Propagates the underlying `Status` (see module docs).

@@ -302,6 +302,12 @@ unsafe extern "C" fn symbols_read(
     }
 }
 
+unsafe extern "C" fn symbols_write_byte(token: u32, symbol: u64, offset: u64, val: u8) -> Status {
+    status_of(rilu_hack::registry::symbols_write_byte(
+        token, symbol, offset, val,
+    ))
+}
+
 unsafe extern "C" fn symbols_size(token: u32, symbol: u64, out: *mut u64) -> Status {
     if out.is_null() {
         return Status::INVALID_ARGUMENT;
@@ -734,12 +740,13 @@ pub static KERNEL_API: rilu_abi::KernelApiV1 = rilu_abi::KernelApiV1 {
 };
 /// Symbol sub-table.
 pub static SYMBOL_API: rilu_abi::SymbolApiV1 = rilu_abi::SymbolApiV1 {
-    size: 40,
+    size: 48,
     abi: RILU_ABI_VERSION_CONST,
     resolve: Some(symbols_resolve),
     resolve_in_kext: Some(symbols_resolve_in_kext),
     read: Some(symbols_read),
     symbol_size: Some(symbols_size),
+    write_byte: Some(symbols_write_byte),
 };
 /// Patch sub-table.
 pub static PATCH_API: rilu_abi::PatchApiV1 = rilu_abi::PatchApiV1 {

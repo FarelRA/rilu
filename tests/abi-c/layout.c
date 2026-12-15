@@ -92,7 +92,7 @@ typedef struct user_patch_request_v1 {
 
 typedef struct capability_api_v1 { uint32_t size; abi_version abi; void *has; } capability_api_v1;
 typedef struct kernel_api_v1 { uint32_t size; abi_version abi; void *os_version; void *run_mode; void *kernel_collection; } kernel_api_v1;
-typedef struct symbol_api_v1 { uint32_t size; abi_version abi; void *resolve; void *resolve_in_kext; void *read; void *symbol_size; } symbol_api_v1;
+typedef struct symbol_api_v1 { uint32_t size; abi_version abi; void *resolve; void *resolve_in_kext; void *read; void *symbol_size; void *write_byte; } symbol_api_v1;
 typedef struct patch_api_v1 { uint32_t size; abi_version abi; void *apply; void *revert; void *revert_all; void *lookup; } patch_api_v1;
 typedef struct kext_api_v1 { uint32_t size; abi_version abi; void *version; void *is_loaded; void *uuid; } kext_api_v1;
 typedef struct user_api_v1 { uint32_t size; abi_version abi; void *patch; void *revert; void *shared_cache_slide; void *shared_cache_info; } user_api_v1;
@@ -138,7 +138,7 @@ _Static_assert(offsetof(host_api_v1, boot) == 136, "host_api_v1 boot offset");
 _Static_assert(sizeof(plugin_descriptor_v1) == 184, "descriptor size");
 _Static_assert(sizeof(kext_info_v1) == 80, "kext_info_v1 size");
 _Static_assert(sizeof(kext_dependency_v1) == 64, "kext_dependency_v1 size");
-_Static_assert(sizeof(symbol_api_v1) == 40, "symbol_api_v1 size");
+_Static_assert(sizeof(symbol_api_v1) == 48, "symbol_api_v1 size");
 _Static_assert(offsetof(user_patch_request_v1, flags) == 24, "user patch flags offset");
 _Static_assert(offsetof(user_patch_request_v1, image_name) == 32, "user patch image_name offset");
 _Static_assert(offsetof(kext_info_v1, kext_id) == 24, "kext info id offset");

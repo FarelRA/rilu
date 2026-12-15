@@ -270,6 +270,7 @@ fn types() -> Vec<Ty> {
                 ("resolve_in_kext", offset_of!(SymbolApiV1, resolve_in_kext)),
                 ("read", offset_of!(SymbolApiV1, read)),
                 ("symbol_size", offset_of!(SymbolApiV1, symbol_size)),
+                ("write_byte", offset_of!(SymbolApiV1, write_byte)),
             ],
         },
         Ty {
@@ -620,7 +621,7 @@ mod tests {
         assert!(snap.contains("\"name\": \"HostApiV1\", \"size\": 152"));
         assert!(snap.contains("\"name\": \"PluginDescriptorV1\", \"size\": 184"));
         assert!(snap.contains("\"name\": \"KextInfoV1\", \"size\": 80"));
-        assert!(snap.contains("\"name\": \"SymbolApiV1\", \"size\": 40"));
+        assert!(snap.contains("\"name\": \"SymbolApiV1\", \"size\": 48"));
     }
 
     #[test]

@@ -302,6 +302,21 @@ static HOOK_SLOT_FIRED: [core::sync::atomic::AtomicBool; 4] = [
     core::sync::atomic::AtomicBool::new(false),
 ];
 
+/// Per-slot kext id (for kext-scoped symbol resolution).
+static HOOK_SLOT_KEXT: [core::sync::atomic::AtomicU64; 4] = [
+    core::sync::atomic::AtomicU64::new(0),
+    core::sync::atomic::AtomicU64::new(0),
+    core::sync::atomic::AtomicU64::new(0),
+    core::sync::atomic::AtomicU64::new(0),
+];
+
+/// Kext id recorded for a claimed slot (0 if none).
+fn hook_slot_kext(slot: usize) -> u64 {
+    HOOK_SLOT_KEXT
+        .get(slot)
+        .map_or(0, |c| c.load(core::sync::atomic::Ordering::Acquire))
+}
+
 /// Per-slot plugin token (for ABI service calls from shims).
 static HOOK_SLOT_TOKEN: [core::sync::atomic::AtomicU32; 4] = [
     core::sync::atomic::AtomicU32::new(0),
@@ -841,6 +856,107 @@ fn gfxrst_copy_back(this: usize, packed_arg: usize) {
     }
 }
 
+/// Verbose-boot outcome latch (once per boot).
+static VERBOSE_LOGGED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Resolve+read the `gIOFBVerboseBoot` byte in the hook's kext
+/// scope; logs `WEG-VERBOSE-SEEN` + value-class markers once.
+/// Returns the byte, or `None` when unresolved/unreadable.
+fn verbose_boot_read(slot: usize, packed_arg: usize) -> Option<u8> {
+    let token = hook_slot_token(slot);
+    let kext_id = hook_slot_kext(slot);
+    let host = host_api()?;
+    let backend = SysBackend {
+        host: Some(host),
+        token,
+    };
+    let sym = backend
+        .symbol_in_kext(
+            token,
+            rilu_plugin::KextId(kext_id),
+            &["__ZL16gIOFBVerboseBoot", "_gIOFBVerboseBoot"],
+        )
+        .ok()?;
+    let mut byte = [0u8; 1];
+    backend.read(token, sym, 0, &mut byte).ok()?;
+    if !VERBOSE_LOGGED.swap(true, core::sync::atomic::Ordering::AcqRel) {
+        rilu_murky::serial_write(b"WEG-VERBOSE-SEEN\n");
+        rilu_murky::serial_write(if byte.first().copied().unwrap_or(1) == 0 {
+            b"WEG-VERBOSE-ZERO\n"
+        } else {
+            b"WEG-VERBOSE-NONZERO\n"
+        });
+    }
+    let _ = packed_arg;
+    Some(byte.first().copied().unwrap_or(0))
+}
+
+/// Set the verbose-boot byte via the ABI 1.12 symbol write;
+/// returns the symbol id for restore pairing.
+fn verbose_boot_write(slot: usize, packed_arg: usize, val: u8) -> Option<(usize, u8)> {
+    let token = hook_slot_token(slot);
+    let kext_id = hook_slot_kext(slot);
+    let host = host_api()?;
+    if host.symbols.is_null() {
+        return None;
+    }
+    // SAFETY: bootstrap-validated host table.
+    let table = unsafe { &*host.symbols };
+    let write_byte = table.write_byte?;
+    let backend = SysBackend {
+        host: Some(host),
+        token,
+    };
+    let sym = backend
+        .symbol_in_kext(
+            token,
+            rilu_plugin::KextId(kext_id),
+            &["__ZL16gIOFBVerboseBoot", "_gIOFBVerboseBoot"],
+        )
+        .ok()?;
+    let mut orig = [0u8; 1];
+    backend.read(token, sym, 0, &mut orig).ok()?;
+    // SAFETY: write_byte signature per ABI 1.12.
+    let st = unsafe { write_byte(token, sym.0, 0, val) };
+    if st.is_error() {
+        return None;
+    }
+    let _ = packed_arg;
+    Some((
+        usize::try_from(sym.0).unwrap_or(0),
+        orig.first().copied().unwrap_or(0),
+    ))
+}
+
+/// Restore the verbose-boot byte after orig initFB.
+fn verbose_boot_restore(slot: usize, packed_arg: usize, orig_val: u8) {
+    let token = hook_slot_token(slot);
+    let kext_id = hook_slot_kext(slot);
+    let Some(host) = host_api() else { return };
+    if host.symbols.is_null() {
+        return;
+    }
+    // SAFETY: bootstrap-validated host table.
+    let table = unsafe { &*host.symbols };
+    let Some(write_byte) = table.write_byte else {
+        return;
+    };
+    let backend = SysBackend {
+        host: Some(host),
+        token,
+    };
+    let Ok(sym) = backend.symbol_in_kext(
+        token,
+        rilu_plugin::KextId(kext_id),
+        &["__ZL16gIOFBVerboseBoot", "_gIOFBVerboseBoot"],
+    ) else {
+        return;
+    };
+    // SAFETY: write_byte signature per ABI 1.12.
+    let _st = unsafe { write_byte(token, sym.0, 0, orig_val) };
+    let _ = packed_arg;
+}
+
 /// Detour shim for `IOFramebuffer::initFB` (kext hook id 0):
 /// forwards to the registered author callback with a safe
 /// call-original closure. Logs `HOOKFBINIT-FIRED` once per slot.
@@ -859,6 +975,17 @@ extern "C" fn shim_ioframebuffer_initfb(orig: usize, slot: usize, this: usize) -
         rilu_murky::serial_write(b"HOOKFBINIT-FIRED\n");
     }
     gfxrst_capture(user_arg);
+    // Verbose-boot juggling (WhateverGreen parity): read the
+    // IOGraphicsFamily verbose flag; when copy-back will not
+    // happen, force it on during orig init and restore after.
+    // Copy-back is also suppressed when verbose was already on.
+    let vboot = verbose_boot_read(slot, user_arg);
+    let will_copy = vboot.is_none_or(|v| v == 0);
+    let juggled = if will_copy {
+        None
+    } else {
+        verbose_boot_write(slot, user_arg, 1)
+    };
     let orig_fn = move || -> i32 {
         // SAFETY: per trampoline contract above.
         unsafe { orig_target(this) }
@@ -870,7 +997,13 @@ extern "C" fn shim_ioframebuffer_initfb(orig: usize, slot: usize, this: usize) -
             core::mem::transmute::<usize, rilu_plugin::IoFramebufferInitFbCallback>(cb_addr)
         };
     let result = cb(user_arg, &orig_fn, this);
-    gfxrst_copy_back(this, user_arg);
+    if let Some((sym, orig_val)) = juggled {
+        let _ = sym;
+        verbose_boot_restore(slot, user_arg, orig_val);
+    }
+    if will_copy {
+        gfxrst_copy_back(this, user_arg);
+    }
     result
 }
 
@@ -1835,6 +1968,9 @@ impl HostBackend for SysBackend {
         // slot table (safe call-original handle, ABI 1.6).
         let (host_callback, host_arg) = if kext_hook_id == 0 {
             let slot = hook_slot_claim(callback, arg, token).ok_or(Status::NO_MEMORY)?;
+            if let Some(cell) = HOOK_SLOT_KEXT.get(slot) {
+                cell.store(kext.0, core::sync::atomic::Ordering::Release);
+            }
             (shim_addr_initfb(), slot)
         } else {
             (callback, arg)

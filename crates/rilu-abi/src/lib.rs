@@ -18,7 +18,7 @@
 /// imports `RILU_HOST_API_V2`, which a v1 host does not export).
 pub const RILU_ABI_MAJOR: u16 = 1;
 /// ABI minor version. Append-only within 1.x.
-pub const RILU_ABI_MINOR: u16 = 11;
+pub const RILU_ABI_MINOR: u16 = 12;
 
 /// The ABI version this crate describes.
 pub const RILU_ABI_VERSION: AbiVersion = AbiVersion {
@@ -631,6 +631,10 @@ pub struct SymbolApiV1 {
     pub read: Option<unsafe extern "C" fn(u32, u64, u64, *mut u8, u64) -> Status>,
     /// Symbol size, or 0 if unknown.
     pub symbol_size: Option<unsafe extern "C" fn(u32, u64, *mut u64) -> Status>,
+    /// Single-byte write at `symbol + offset` (@since 1.12):
+    /// host-mediated flag juggling (e.g. verbose-boot byte);
+    /// bounds-checked against the symbol region like `read`.
+    pub write_byte: Option<unsafe extern "C" fn(u32, u64, u64, u8) -> Status>,
 }
 
 /// Declarative patch request (@since 1.0). Plugins describe patches; the
@@ -1007,7 +1011,7 @@ pub struct HostApiV1 {
 const _: () = {
     use core::mem::{align_of, offset_of, size_of};
 
-    assert!(RILU_ABI_MAJOR == 1 && RILU_ABI_MINOR == 11);
+    assert!(RILU_ABI_MAJOR == 1 && RILU_ABI_MINOR == 12);
     assert!(size_of::<KmodInfo>() == 196);
     assert!(align_of::<KmodInfo>() == 4);
     assert!(offset_of!(KmodInfo, start) == 180);
@@ -1057,7 +1061,7 @@ const _: () = {
     assert!(size_of::<CapabilityApiV1>() == 16);
     assert!(size_of::<KernelApiV1>() == 32);
     assert!(offset_of!(KernelApiV1, kernel_collection) == 24);
-    assert!(size_of::<SymbolApiV1>() == 40);
+    assert!(size_of::<SymbolApiV1>() == 48);
     assert!(offset_of!(SymbolApiV1, resolve) == 8);
     assert!(offset_of!(SymbolApiV1, resolve_in_kext) == 16);
     assert!(offset_of!(SymbolApiV1, read) == 24);
@@ -1122,27 +1126,27 @@ mod tests {
         assert_eq!(core::mem::size_of::<PatchRequestV1>(), 104);
         assert_eq!(core::mem::size_of::<KextInfoV1>(), 80);
         assert_eq!(core::mem::size_of::<KextDependencyV1>(), 64);
-        assert_eq!(core::mem::size_of::<SymbolApiV1>(), 40);
+        assert_eq!(core::mem::size_of::<SymbolApiV1>(), 48);
     }
 
     #[test]
     fn abi_compatibility_matrix() {
         let host = AbiVersion {
             major: 1,
-            minor: 11,
+            minor: 12,
         };
         assert!(AbiVersion { major: 1, minor: 0 }.is_compatible_with(host));
         assert!(
             AbiVersion {
                 major: 1,
-                minor: 11
+                minor: 12
             }
             .is_compatible_with(host)
         );
         assert!(
             !AbiVersion {
                 major: 1,
-                minor: 12
+                minor: 13
             }
             .is_compatible_with(host)
         );
