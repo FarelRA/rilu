@@ -1403,6 +1403,20 @@ const SLOT_FB_GET_PIXEL_INFO: usize = 0x9e8;
 /// (disp `0x9f0`, measured at the adjacent `0x10d6c` call site).
 #[cfg(not(feature = "host-mock"))]
 const SLOT_FB_GET_CURRENT_MODE: usize = 0x9f0;
+/// `IORegistryEntry::getChildIterator(plane) -> OSIterator*`
+/// (disp `0x320`, measured at Lilu `WIOKit::findEntryByPrefix`
+/// sites `0x184be`/`0x1855b`: `call [rax+0x320]`).
+#[cfg(not(feature = "host-mock"))]
+const SLOT_GET_CHILD_ITERATOR: usize = 0x320;
+/// `OSIterator::nextObject() -> OSObject*` (disp `0x128`,
+/// measured at the adjacent loop sites in the same function).
+#[cfg(not(feature = "host-mock"))]
+const SLOT_ITERATOR_NEXT: usize = 0x128;
+/// `IORegistryEntry::getName() const -> const char*` (disp
+/// `0x388`, measured at the name-prefix compare site
+/// `0x18517`/`0x185b8` in the same function).
+#[cfg(not(feature = "host-mock"))]
+const SLOT_GET_NAME: usize = 0x388;
 /// `IOPixelInformation` field offsets (activeWidth/Height at
 /// `0x9C`/`0xA0` per the `WhateverGreen` compare sites against
 /// the 0xAC-byte struct; `bytesPerRow`@0, `bitsPerPixel`@8).
@@ -1532,6 +1546,102 @@ pub fn fb_pixel_info(this: usize) -> Option<(u32, u32, u32, u32)> {
     {
         let _ = this;
         None
+    }
+}
+
+/// `IORegistryEntry::getChildIterator(plane)` retained
+/// iterator handle (0 on failure).
+#[must_use]
+pub fn entry_child_iterator(entry: usize, plane: usize) -> usize {
+    #[cfg(not(feature = "host-mock"))]
+    {
+        if entry == 0 || plane == 0 {
+            return 0;
+        }
+        // SAFETY: slot measured as getChildIterator in Lilu.
+        let f: unsafe extern "C" fn(usize, usize) -> usize = unsafe {
+            core::mem::transmute::<u64, unsafe extern "C" fn(usize, usize) -> usize>(vcall_at(
+                entry as *mut c_void,
+                SLOT_GET_CHILD_ITERATOR,
+            ))
+        };
+        // SAFETY: slot measured as getChildIterator in Lilu;
+        // entry/plane are live IOKit objects.
+        unsafe { f(entry, plane) }
+    }
+    #[cfg(feature = "host-mock")]
+    {
+        let _ = (entry, plane);
+        0
+    }
+}
+
+/// `OSIterator::nextObject()` next handle (0 = exhausted).
+#[must_use]
+pub fn iterator_next(iter: usize) -> usize {
+    #[cfg(not(feature = "host-mock"))]
+    {
+        if iter == 0 {
+            return 0;
+        }
+        // SAFETY: slot measured as nextObject in Lilu.
+        let f: unsafe extern "C" fn(usize) -> usize = unsafe {
+            core::mem::transmute::<u64, unsafe extern "C" fn(usize) -> usize>(vcall_at(
+                iter as *mut c_void,
+                SLOT_ITERATOR_NEXT,
+            ))
+        };
+        // SAFETY: slot measured as nextObject in Lilu; iter live.
+        unsafe { f(iter) }
+    }
+    #[cfg(feature = "host-mock")]
+    {
+        let _ = iter;
+        0
+    }
+}
+
+/// `IORegistryEntry::getName()` copied (max 63 bytes).
+#[must_use]
+pub fn entry_name(entry: usize) -> alloc::vec::Vec<u8> {
+    #[cfg(not(feature = "host-mock"))]
+    {
+        let mut out = alloc::vec::Vec::new();
+        if entry == 0 {
+            return out;
+        }
+        // SAFETY: slot measured as getName in Lilu.
+        let f: unsafe extern "C" fn(usize) -> *const c_char = unsafe {
+            core::mem::transmute::<u64, unsafe extern "C" fn(usize) -> *const c_char>(vcall_at(
+                entry as *mut c_void,
+                SLOT_GET_NAME,
+            ))
+        };
+        // SAFETY: slot measured as getName in Lilu; entry live.
+        let name = unsafe { f(entry) };
+        if name.is_null() {
+            return out;
+        }
+        // SAFETY: name is a NUL-terminated kernel string; copy
+        // bounded by the 63-byte cap (never reads past a NUL
+        // within the cap window beyond the string's page --
+        // names are short interned strings).
+        let mut i = 0usize;
+        while i < 63 {
+            // SAFETY: bounded copy from the kernel string above.
+            let b = unsafe { core::ptr::read(name.cast::<u8>().add(i)) };
+            if b == 0 {
+                break;
+            }
+            out.push(b);
+            i = i.saturating_add(1);
+        }
+        out
+    }
+    #[cfg(feature = "host-mock")]
+    {
+        let _ = entry;
+        alloc::vec::Vec::new()
     }
 }
 
