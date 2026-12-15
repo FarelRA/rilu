@@ -314,6 +314,30 @@ window. The mutation ceiling here is flip+readback+restore
 validated post-arm with a safety-argued site, which the
 recovery guest does not offer.
 
+## Addendum — CES modernise semantics (ABI 1.11, landed)
+
+`IOService::copyExistingServices` hook (id 2) now implements
+WhateverGreen's `wrapCopyExistingServices` semantics behind
+`igfxsnb=1`: DeviceApi `ces_modernise` rewrites a
+`Gen6Accelerator` `IONameMatch` value to `IntelAccelerator`
+in the matching dictionary under the matched-state gate
+(`inState == kIOServiceMatchedState (4)`, `options == 0`).
+Slots measured from binaries: `getObject(const char*)` disp
+`0x208` (Lilu), `getObject(const OSString*)` disp `0x1f8`
+and `setObject` disp `0x1c0` (WhateverGreen 1.7.1), all
+cross-checked against Tahoe IOKit headers. Trap found by
+guest self-test: matching-dict keys are interned symbols, so
+the `const char*` overload misses — the service resolves
+`_gIONameMatchKey` and uses the `OSString*` overloads.
+`IOService::serviceMatching` stores `IOProviderClass`, not
+`IONameMatch` (XNU source), which the fixture must set
+explicitly. Guest proof: synthetic-dict self-test
+(`RILU-CES-REWRITE-OK` + negative-gate `RILU-CES-NEG-OK`,
+run 49508294376 full-chain green); a real Gen6Accelerator
+matching request does not occur in the recovery VM (no
+Intel iGPU), so the shim-side rewrite remains unobserved
+live, like other VM-limited semantics.
+
 ## Deferred (not in this slice)
 
 - Cache file parsing (module ranges, segment offsets) and

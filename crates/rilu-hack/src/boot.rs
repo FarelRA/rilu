@@ -290,28 +290,6 @@ fn ces_selftest() {
         rilu_murky::serial_write(b"RILU-CES-SELFTEST-NODICT\n");
         return;
     }
-    // Diag steps (discriminate getObject/eq/set failures).
-    let key_obj = crate::with_host(|state: &mut crate::HostState| -> usize {
-        let Some(image) = state.image.as_ref() else {
-            return 0;
-        };
-        let Some(table) = state.symbols.as_ref() else {
-            return 0;
-        };
-        let Ok(sym) = table.resolve(image, &["_gIONameMatchKey"]) else {
-            return 0;
-        };
-        let mut buf = [0u8; 8];
-        if KernelMemory.read_bytes(sym.addr, &mut buf).is_err() {
-            return 0;
-        }
-        usize::try_from(u64::from_le_bytes(buf)).unwrap_or(0)
-    });
-    if key_obj != 0 {
-        rilu_murky::serial_write(b"RILU-CES-DBG-KEYOK\n");
-    } else {
-        rilu_murky::serial_write(b"RILU-CES-DBG-KEYFAIL\n");
-    }
     // serviceMatching stores IOProviderClass, not IONameMatch:
     // set the name-match entry the CES path actually reads.
     if key_obj != 0 {
@@ -320,17 +298,6 @@ fn ces_selftest() {
             let _ = rilu_murky::dict_set_object(dict, key_obj, gen6);
             rilu_murky::os_release(gen6);
         }
-    }
-    let name_obj = rilu_murky::dict_get_object_osstring(dict, key_obj);
-    if name_obj != 0 {
-        rilu_murky::serial_write(b"RILU-CES-DBG-GOTOK\n");
-        if rilu_murky::osstring_equals_cstr(name_obj, c"Gen6Accelerator") {
-            rilu_murky::serial_write(b"RILU-CES-DBG-EQOK\n");
-        } else {
-            rilu_murky::serial_write(b"RILU-CES-DBG-EQFAIL\n");
-        }
-    } else {
-        rilu_murky::serial_write(b"RILU-CES-DBG-GOTFAIL\n");
     }
     // Negative gate: wrong in-state must not rewrite.
     let neg = crate::services::ces_modernise(dict, 0, 0);
