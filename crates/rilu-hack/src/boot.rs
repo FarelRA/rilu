@@ -290,6 +290,18 @@ fn ces_selftest() {
         rilu_murky::serial_write(b"RILU-CES-SELFTEST-NODICT\n");
         return;
     }
+    // Diag steps (discriminate getObject/eq/set failures).
+    let name_obj = rilu_murky::dict_get_object_cstr(dict, c"IONameMatch");
+    if name_obj != 0 {
+        rilu_murky::serial_write(b"RILU-CES-DBG-GOTOK\n");
+        if rilu_murky::osstring_equals_cstr(name_obj, c"Gen6Accelerator") {
+            rilu_murky::serial_write(b"RILU-CES-DBG-EQOK\n");
+        } else {
+            rilu_murky::serial_write(b"RILU-CES-DBG-EQFAIL\n");
+        }
+    } else {
+        rilu_murky::serial_write(b"RILU-CES-DBG-GOTFAIL\n");
+    }
     // Negative gate: wrong in-state must not rewrite.
     let neg = crate::services::ces_modernise(dict, 0, 0);
     let neg_ok = matches!(neg, Ok(false));
