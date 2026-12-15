@@ -100,6 +100,12 @@ pub struct WhateverGreen {
     mode: u8,
     fbinit_hook: Option<HookHandle>,
     ces_hook: Option<HookHandle>,
+    /// `igfxonlnfbs` framebuffer index list (8 bytes, WEG order;
+    /// consumed by the future getDisplayStatus hook).
+    #[allow(dead_code)]
+    onln_fbs: [u8; 8],
+    /// `igfxonlnfbs` was supplied (customised list).
+    onln_customised: bool,
 }
 
 impl WhateverGreen {
@@ -120,9 +126,34 @@ impl WhateverGreen {
         self.mode & (1 << 6) != 0
     }
 
+    /// `igfxonln` force-online flag (mode bit 7).
+    fn onln(&self) -> bool {
+        self.mode & (1 << 7) != 0
+    }
+
     fn gfxrst(&self) -> u32 {
         u32::from((self.mode >> 4) & 3)
     }
+}
+
+/// `-igfxonln` parsing parity (`ForceOnlineDisplay::processKernel`):
+/// enabled iff the numeric arg is present and nonzero (the
+/// device-property fallback is not ported); the framebuffer
+/// list is decoded only when enabled (WEG checks `enabled`
+/// first), as little-endian bytes of the u64 mask.
+#[must_use]
+fn parse_onln(onln: Option<u32>, fbs: Option<u64>) -> (bool, [u8; 8], bool) {
+    let enabled = matches!(onln, Some(v) if v != 0);
+    let mut list = [0u8; 8];
+    let mut customised = false;
+    if enabled && let Some(v) = fbs {
+        for (i, slot) in list.iter_mut().enumerate() {
+            let shift = u32::try_from(i).unwrap_or(0).saturating_mul(8);
+            *slot = u8::try_from((v >> shift) & 0xFF).unwrap_or(0);
+        }
+        customised = true;
+    }
+    (enabled, list, customised)
 }
 
 #[rilu_plugin(
@@ -177,10 +208,34 @@ impl Plugin for WhateverGreen {
         {
             mode |= 1 << 6;
         }
+        // igfxonln / igfxonlnfbs parsing (ForceOnlineDisplay):
+        // numeric boot args arrive as raw u64/u32 LE.
+        let mut obuf = [0u8; 8];
+        let onln_arg = match ctx.boot_arg("igfxonln", &mut obuf) {
+            Ok(n) if n >= 4 => obuf
+                .get(..4)
+                .and_then(|b| b.try_into().ok())
+                .map(u32::from_le_bytes),
+            _ => None,
+        };
+        let mut fbuf = [0u8; 8];
+        let fbs_arg = match ctx.boot_arg("igfxonlnfbs", &mut fbuf) {
+            Ok(n) if n >= 8 => fbuf
+                .get(..8)
+                .and_then(|b| b.try_into().ok())
+                .map(u64::from_le_bytes),
+            _ => None,
+        };
+        let (onln_enabled, onln_fbs, onln_customised) = parse_onln(onln_arg, fbs_arg);
+        if onln_enabled {
+            mode |= 1 << 7;
+        }
         Ok(Self {
             mode,
             fbinit_hook: None,
             ces_hook: None,
+            onln_fbs,
+            onln_customised,
         })
     }
 
@@ -189,6 +244,12 @@ impl Plugin for WhateverGreen {
         // Phase A so driver-matching calls after boot fire it.
         if self.modernise() {
             ctx.log_info("WEG-CES-MODERNISE");
+        }
+        if self.onln() {
+            ctx.log_info("WEG-ONLN-ARMED");
+            if self.onln_customised {
+                ctx.log_info("WEG-ONLN-CUSTOMISED");
+            }
         }
         match ctx.hook_copy_existing_services(ces_cb, usize::from(self.modernise())) {
             Ok(handle) => match ctx.hook_enable(handle) {
@@ -297,5 +358,33 @@ impl Plugin for WhateverGreen {
             ctx.hook_remove(handle)?;
         }
         ctx.revert_all()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_onln;
+
+    #[test]
+    fn onln_absent() {
+        assert_eq!(parse_onln(None, None), (false, [0; 8], false));
+        assert_eq!(parse_onln(None, Some(0x0102)), (false, [0; 8], false));
+    }
+
+    #[test]
+    fn onln_zero_disables() {
+        assert_eq!(parse_onln(Some(0), Some(0x0102)), (false, [0; 8], false));
+    }
+
+    #[test]
+    fn onln_enabled_no_list() {
+        assert_eq!(parse_onln(Some(1), None), (true, [0; 8], false));
+    }
+
+    #[test]
+    fn onln_enabled_with_list() {
+        let (en, list, cust) = parse_onln(Some(1), Some(0x0807_0605_0403_0201));
+        assert!(en && cust);
+        assert_eq!(list, [1, 2, 3, 4, 5, 6, 7, 8]);
     }
 }
