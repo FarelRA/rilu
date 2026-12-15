@@ -278,7 +278,36 @@ pub fn phase_b() {
     rilu_murky::log_str(2, "rilu: phase B done (user-ready, root mounted)");
     crate::registry::deliver_user_ready();
     kstop_selftest();
+    ces_selftest();
     start_kext_polling();
+}
+
+/// Guest proof for `ces_modernise` (ABI 1.11): synthetic
+/// service-matching dictionary through the real service path.
+fn ces_selftest() {
+    let dict = rilu_murky::ioservice_service_matching(c"Gen6Accelerator");
+    if dict == 0 {
+        rilu_murky::serial_write(b"RILU-CES-SELFTEST-NODICT\n");
+        return;
+    }
+    // Negative gate: wrong in-state must not rewrite.
+    let neg = crate::services::ces_modernise(dict, 0, 0);
+    let neg_ok = matches!(neg, Ok(false));
+    match crate::services::ces_modernise(dict, 4, 0) {
+        Ok(true) => {
+            let after = rilu_murky::dict_get_object_cstr(dict, c"IONameMatch");
+            if after != 0 && rilu_murky::osstring_equals_cstr(after, c"IntelAccelerator") {
+                rilu_murky::serial_write(b"RILU-CES-REWRITE-OK\n");
+            } else {
+                rilu_murky::serial_write(b"RILU-CES-REWRITE-FAILVERIFY\n");
+            }
+        }
+        _ => rilu_murky::serial_write(b"RILU-CES-REWRITE-FAIL\n"),
+    }
+    if neg_ok {
+        rilu_murky::serial_write(b"RILU-CES-NEG-OK\n");
+    }
+    rilu_murky::os_release(dict);
 }
 
 /// Guest proof for the `kmod_stop` refusal predicate (ADR-0012):

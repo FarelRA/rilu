@@ -26,6 +26,11 @@ unsafe extern "C" {
     ) -> *mut core::ffi::c_void;
     #[link_name = "_ZN15IORegistryEntry15getRegistryRootEv"]
     pub fn ioregistry_root() -> *mut core::ffi::c_void;
+    #[link_name = "_ZN9IOService15serviceMatchingEPKcP12OSDictionary"]
+    pub fn ioservice_service_matching(
+        name: *const core::ffi::c_char,
+        table: *mut core::ffi::c_void,
+    ) -> *mut core::ffi::c_void;
 }
 
 /// `_ZN6OSData9withBytesEPKvj` (direct).
@@ -55,6 +60,10 @@ pub const OSOBJECT_FREE_MANGLED: &str = "_ZN8OSObject4freeEv";
 
 /// `__ZN13IOFramebuffer6initFBEv` (kext-hook).
 pub const IOFRAMEBUFFER_INITFB_MANGLED: &str = "__ZN13IOFramebuffer6initFBEv";
+
+/// `_ZN9IOService15serviceMatchingEPKcP12OSDictionary` (direct).
+pub const IOSERVICE_SERVICE_MATCHING_MANGLED: &str =
+    "_ZN9IOService15serviceMatchingEPKcP12OSDictionary";
 
 // Hook registry (ADR-0014 precondition 2): curated runtime-resolved
 // kernel-function targets in hook-id order. Signatures are

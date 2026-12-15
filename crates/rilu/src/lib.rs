@@ -585,6 +585,29 @@ unsafe extern "C" fn device_fb_capture(token: u32, out_len: *mut u64) -> Status 
     }
 }
 
+unsafe extern "C" fn device_ces_modernise(
+    token: u32,
+    dict: usize,
+    in_state: u32,
+    options: u32,
+    out: *mut u32,
+) -> Status {
+    if out.is_null() {
+        return Status::INVALID_ARGUMENT;
+    }
+    if rilu_hack::registry::capability_has(token, rilu_abi::CAP_DEVICE_INFO) == 0 {
+        return Status::UNSUPPORTED;
+    }
+    match rilu_hack::services::ces_modernise(dict, in_state, options) {
+        Ok(rewritten) => {
+            // SAFETY: out checked non-null above; caller-provided storage.
+            unsafe { *out = u32::from(rewritten) };
+            Status::OK
+        }
+        Err(e) => e,
+    }
+}
+
 unsafe extern "C" fn efi_get_variable(
     token: u32,
     name: StrRef,
@@ -746,11 +769,12 @@ pub static USER_API: rilu_abi::UserApiV1 = rilu_abi::UserApiV1 {
 };
 /// Device sub-table.
 pub static DEVICE_API: rilu_abi::DeviceApiV1 = rilu_abi::DeviceApiV1 {
-    size: 32,
+    size: 40,
     abi: RILU_ABI_VERSION_CONST,
     get_property: Some(device_get_property),
     set_property: Some(device_set_property),
     fb_capture: Some(device_fb_capture),
+    ces_modernise: Some(device_ces_modernise),
 };
 /// EFI sub-table.
 pub static EFI_API: rilu_abi::EfiApiV1 = rilu_abi::EfiApiV1 {

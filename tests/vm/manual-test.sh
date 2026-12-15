@@ -184,6 +184,9 @@ fi
 # Device-property write round-trip (WhateverGreen framebuffer
 # injection mechanism) + AppleALC layout-id attempt outcome.
 grep -qx "WEG-FB-VERIFIED" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+# CES modernise service self-test (ABI 1.11, synthetic dict).
+grep -qx "RILU-CES-REWRITE-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
+grep -qx "RILU-CES-NEG-OK" "$WORKDIR/serial.log" 2>/dev/null || proof=0
 # -gfxrst COPY capture (shim-side console snapshot at initFB):
 # required only under gfxrst=2, skip marker otherwise.
 if [[ "${RILU_BOOTARGS_EXTRA:-}" == *"gfxrst=2"* ]]; then

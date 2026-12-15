@@ -361,6 +361,41 @@ pub fn shared_cache_info(token: u32) -> Result<rilu_abi::SharedCacheInfoV1, Stat
     })
 }
 
+/// `kIOServiceMatchedState` (`IOKit` `IOService.h`).
+const KIO_SERVICE_MATCHED_STATE: u32 = 0x4;
+
+/// `copyExistingServices` accelerator modernisation
+/// (`WhateverGreen` `wrapCopyExistingServices` semantics):
+/// when the matching dictionary names `Gen6Accelerator` under
+/// the matched-state/options gate, rewrite it to
+/// `IntelAccelerator`. Returns `Ok(true)` iff rewritten.
+/// The `IONameMatch` value is an `OSString` by `IOKit`
+/// convention (matching dictionaries built by
+/// `IOService::serviceMatching` and the registry matcher).
+/// # Errors
+/// `IO` when replacement string allocation fails.
+pub fn ces_modernise(dict: usize, in_state: u32, options: u32) -> Result<bool, Status> {
+    if dict == 0 || in_state != KIO_SERVICE_MATCHED_STATE || options != 0 {
+        return Ok(false);
+    }
+    let name_obj = rilu_murky::dict_get_object_cstr(dict, c"IONameMatch");
+    if name_obj == 0 || !rilu_murky::osstring_equals_cstr(name_obj, c"Gen6Accelerator") {
+        return Ok(false);
+    }
+    let accel = rilu_murky::osstring_from_cstr(c"IntelAccelerator");
+    let key = rilu_murky::osstring_from_cstr(c"IONameMatch");
+    if accel == 0 || key == 0 {
+        rilu_murky::os_release(accel);
+        rilu_murky::os_release(key);
+        return Err(Status::IO);
+    }
+    let ok = rilu_murky::dict_set_object(dict, key, accel);
+    // setObject retains both; drop our references (WEG pattern).
+    rilu_murky::os_release(accel);
+    rilu_murky::os_release(key);
+    Ok(ok)
+}
+
 /// EFI variable read (`EFI_RUNTIME`, read-only in v1).
 /// # Errors
 /// Policy/backend `Status` (see module docs).

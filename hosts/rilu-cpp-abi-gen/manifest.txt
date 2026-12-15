@@ -26,3 +26,4 @@ hook io_service_copy_existing_services _ZN9IOService20copyExistingServicesEP12OS
 kext-hook ioframebuffer_initfb __ZN13IOFramebuffer6initFBEv ioframebuffer_initfb com.apple.iokit.IOGraphicsFamily
 hook vm_shared_region_slide _vm_shared_region_slide vm_shared_region_slide
 hook cs_validate_page_at _cs_validate_page cs_validate_page
+direct ioservice_service_matching _ZN9IOService15serviceMatchingEPKcP12OSDictionary fn ioservice_service_matching(name: *const core::ffi::c_char, table: *mut core::ffi::c_void) -> *mut core::ffi::c_void
