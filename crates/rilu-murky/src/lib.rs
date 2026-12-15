@@ -847,18 +847,6 @@ fn rendezvous_mode_resolve() -> u8 {
     }
 }
 
-/// Local APIC ID (self-CPU exclusion mask bit; on QEMU-class
-/// topologies APIC IDs are the logical CPU numbers — the
-/// bounded arrival wait fails closed to `UNSUPPORTED` if the
-/// topology assumption does not hold).
-#[cfg(all(not(feature = "host-mock"), target_arch = "x86_64"))]
-fn local_apic_id() -> u32 {
-    // SAFETY: LAPIC ID register at the architectural MMIO base
-    // 0xFEE0_0000 + 0x20; volatile read has no side effects.
-    let id = unsafe { core::ptr::read_volatile(0xFEE0_0020 as *const u32) };
-    id >> 24
-}
-
 impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
     fn quiesce(
         &self,
@@ -899,8 +887,7 @@ impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
             // Rendezvous path: park other CPUs via NOSYNC IPI,
             // wait (bounded) for arrival, else fail closed.
             let ncpus = cpu_count();
-            let self_id = local_apic_id();
-            if !(2..64u32).contains(&ncpus) || self_id >= ncpus {
+            if !(1..64u32).contains(&ncpus) {
                 if restore_if {
                     // SAFETY: sti pairs with the cli above.
                     unsafe { core::arch::asm!("sti", options(nomem, nostack)) };
@@ -914,8 +901,11 @@ impl rilu_pristine::journal::TextRendezvous for CpuRendezvous {
             // Intentionally leaked: parked actions may still
             // read `released` after this guard drops.
             let state_ptr = alloc::boxed::Box::into_raw(state_box);
-            let others_mask: u64 = 1u64.checked_shl(ncpus).unwrap_or(0).wrapping_sub(1)
-                & !1u64.checked_shl(self_id).unwrap_or(0);
+            // ALL mask: NOSYNC defers the local call (mp.c
+            // `call_self` path), so the local action cannot run
+            // inline and deadlock the barrier; `expected` counts
+            // only remote arrivals.
+            let others_mask: u64 = 1u64.checked_shl(ncpus).unwrap_or(0).wrapping_sub(1);
             // SAFETY: action signature per mp.c; state outlives
             // the actions (leaked). Mode 2 = NOSYNC.
             unsafe {
