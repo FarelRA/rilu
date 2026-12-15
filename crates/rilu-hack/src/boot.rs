@@ -307,6 +307,11 @@ fn ces_selftest() {
         }
         usize::try_from(u64::from_le_bytes(buf)).unwrap_or(0)
     });
+    if key_obj != 0 {
+        rilu_murky::serial_write(b"RILU-CES-DBG-KEYOK\n");
+    } else {
+        rilu_murky::serial_write(b"RILU-CES-DBG-KEYFAIL\n");
+    }
     let name_obj = rilu_murky::dict_get_object_osstring(dict, key_obj);
     if name_obj != 0 {
         rilu_murky::serial_write(b"RILU-CES-DBG-GOTOK\n");
