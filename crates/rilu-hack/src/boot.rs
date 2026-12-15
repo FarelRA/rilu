@@ -316,10 +316,31 @@ fn head_strings() {
         let mut buf = [0u8; 1024];
         let mut foff: u64 = 0;
         while foff < 0x4000 {
-            if rilu_murky::read_file_at(path, i64::try_from(foff).unwrap_or(0), &mut buf).is_err() {
+            // Retry: the cryptex volume may mount after Phase B
+            // starts (guest: cache reads succeed only later).
+            let mut attempt = 0u32;
+            let mut last_status = rilu_abi::Status::IO;
+            let mut ok = false;
+            while attempt < 3000 {
+                match rilu_murky::read_file_at(path, i64::try_from(foff).unwrap_or(0), &mut buf) {
+                    Ok(_) => {
+                        ok = true;
+                        break;
+                    }
+                    Err(st) => {
+                        last_status = st;
+                        attempt = attempt.saturating_add(1);
+                    }
+                }
+            }
+            if !ok {
                 rilu_murky::serial_write(b"RILU-HEADSTR-READFAIL ");
                 rilu_murky::serial_write(tag);
-                rilu_murky::serial_write(b"\n");
+                rilu_murky::serial_write(match last_status {
+                    rilu_abi::Status::NOT_FOUND => b"N\n",
+                    rilu_abi::Status::UNSUPPORTED => b"U\n",
+                    _ => b"I\n",
+                });
                 break;
             }
             let mut run_start = 0usize;
