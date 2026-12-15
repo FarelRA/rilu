@@ -312,6 +312,15 @@ fn ces_selftest() {
     } else {
         rilu_murky::serial_write(b"RILU-CES-DBG-KEYFAIL\n");
     }
+    // serviceMatching stores IOProviderClass, not IONameMatch:
+    // set the name-match entry the CES path actually reads.
+    if key_obj != 0 {
+        let gen6 = rilu_murky::osstring_from_cstr(c"Gen6Accelerator");
+        if gen6 != 0 {
+            rilu_murky::dict_set_object(dict, key_obj, gen6);
+            rilu_murky::os_release(gen6);
+        }
+    }
     let name_obj = rilu_murky::dict_get_object_osstring(dict, key_obj);
     if name_obj != 0 {
         rilu_murky::serial_write(b"RILU-CES-DBG-GOTOK\n");
