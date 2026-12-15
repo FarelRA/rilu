@@ -41,6 +41,8 @@ unsafe extern "C" {
     pub fn panic(fmt: *const c_char, ...) -> !;
     /// XNU `mp_ncpus`: number of processors (read-only after boot).
     pub static mp_ncpus: u32;
+    /// XNU `smp_initialized`: SMP rendezvous machinery live flag.
+    pub static smp_initialized: u8;
     /// XNU `mp_cpus_call` (`osfmk/i386/mp.c`): invoke `action` on
     /// the cpus in `mask`; mode 2 = NOSYNC (queued, returns
     /// immediately). Action runs with interrupts disabled.
