@@ -290,6 +290,22 @@ fn ces_selftest() {
         rilu_murky::serial_write(b"RILU-CES-SELFTEST-NODICT\n");
         return;
     }
+    let key_obj = crate::with_host(|state: &mut crate::HostState| -> usize {
+        let Some(image) = state.image.as_ref() else {
+            return 0;
+        };
+        let Some(table) = state.symbols.as_ref() else {
+            return 0;
+        };
+        let Ok(sym) = table.resolve(image, &["_gIONameMatchKey"]) else {
+            return 0;
+        };
+        let mut buf = [0u8; 8];
+        if KernelMemory.read_bytes(sym.addr, &mut buf).is_err() {
+            return 0;
+        }
+        usize::try_from(u64::from_le_bytes(buf)).unwrap_or(0)
+    });
     // serviceMatching stores IOProviderClass, not IONameMatch:
     // set the name-match entry the CES path actually reads.
     if key_obj != 0 {
