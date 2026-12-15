@@ -1612,10 +1612,9 @@ pub fn entry_name(entry: usize, plane: usize) -> alloc::vec::Vec<u8> {
         }
         // SAFETY: slot measured as getName in Lilu.
         let f: unsafe extern "C" fn(usize, usize) -> *const c_char = unsafe {
-            core::mem::transmute::<u64, unsafe extern "C" fn(usize) -> *const c_char>(vcall_at(
-                entry as *mut c_void,
-                SLOT_GET_NAME,
-            ))
+            core::mem::transmute::<u64, unsafe extern "C" fn(usize, usize) -> *const c_char>(
+                vcall_at(entry as *mut c_void, SLOT_GET_NAME),
+            )
         };
         // SAFETY: slot measured as getName in Lilu; entry/plane live.
         let name = unsafe { f(entry, plane) };
