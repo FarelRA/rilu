@@ -572,11 +572,22 @@ pub fn poll_kexts() {
     #[cfg(not(feature = "host-mock"))]
     if !HEADSTR_DONE.load(Ordering::Acquire) {
         let mut probe = [0u8; 1024];
-        match rilu_murky::read_file_at(
+        // Cryptex path may never resolve in the recovery VM
+        // (guest: service succeeds via the legacy path), so
+        // probe both candidates like the cache service does.
+        let probed = rilu_murky::read_file_at(
             c"/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64",
             0,
             &mut probe,
-        ) {
+        )
+        .or_else(|_| {
+            rilu_murky::read_file_at(
+                c"/System/Library/dyld/dyld_shared_cache_x86_64",
+                0,
+                &mut probe,
+            )
+        });
+        match probed {
             Ok(_) => {
                 rilu_murky::serial_write(b"RILU-HEADPROBE-OK\n");
                 HEADSTR_DONE.store(true, Ordering::Release);
