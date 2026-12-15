@@ -1629,11 +1629,11 @@ pub fn entry_name(entry: usize) -> alloc::vec::Vec<u8> {
         let mut i = 0usize;
         while i < 63 {
             // SAFETY: bounded copy from the kernel string above.
-            let b = unsafe { core::ptr::read(name.add(i)) };
+            let b = unsafe { core::ptr::read(name.cast::<u8>().add(i)) };
             if b == 0 {
                 break;
             }
-            out.push(b as u8);
+            out.push(b);
             i = i.saturating_add(1);
         }
         out

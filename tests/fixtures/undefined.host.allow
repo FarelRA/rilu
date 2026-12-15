@@ -58,6 +58,9 @@ _vnode_put
 # (iokit/IOKit/IOService.h: static OSDictionary* serviceMatching(const char*,
 # OSDictionary* = NULL)); symbol verified in golden Lilu import set.
 __ZN9IOService15serviceMatchingEPKcP12OSDictionary
+# Registry walk root (boot diag): IORegistryEntry::getRegistryRoot
+# (iokit/IOKit/IORegistryEntry.h); in golden Lilu import set.
+__ZN15IORegistryEntry15getRegistryRootEv
 _vfs_context_create
 _vfs_context_rele
 _uio_create
