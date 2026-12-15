@@ -1243,7 +1243,7 @@ pub mod cpp_manifest;
 /// against the golden Lilu import set. Virtual dispatch (vtable
 /// slots) is experiment E6 and intentionally not exposed here.
 pub mod cpp {
-    use core::ffi::c_void;
+    use core::ffi::{c_char, c_void};
 
     /// `OSData::withBytes(data, len)` → retained `OSData*` (null on failure).
     ///
@@ -1312,7 +1312,10 @@ pub mod cpp {
     /// `name` must be NUL-terminated for the call; `table` must
     /// be a live `OSDictionary` or null.
     #[must_use]
-    pub unsafe fn ioservice_service_matching(name: *const u8, table: *mut c_void) -> *mut c_void {
+    pub unsafe fn ioservice_service_matching(
+        name: *const c_char,
+        table: *mut c_void,
+    ) -> *mut c_void {
         #[cfg(feature = "host-mock")]
         {
             let _ = (name, table);
@@ -1555,9 +1558,8 @@ pub fn ioservice_service_matching(name: &core::ffi::CStr) -> usize {
     {
         // SAFETY: name is NUL-terminated for the call; table NULL
         // per header contract creates a new retained dictionary.
-        let created = unsafe {
-            cpp::ioservice_service_matching(name.as_ptr().cast::<u8>(), core::ptr::null_mut())
-        };
+        let created =
+            unsafe { cpp::ioservice_service_matching(name.as_ptr(), core::ptr::null_mut()) };
         created as usize
     }
     #[cfg(feature = "host-mock")]
